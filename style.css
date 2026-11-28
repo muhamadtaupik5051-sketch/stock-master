@@ -219,3 +219,11 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 
 /* Kelompok LOT */
 .grp td{background:#e9edf1;cursor:pointer;padding:8px 10px;text-align:left;font-size:calc(14px*var(--f,1));border-bottom:1px solid var(--line)}.grp .car{display:inline-block;width:18px;color:var(--mut)}.grp b{font-weight:800}.grp small{margin-left:10px;color:var(--mut);font-weight:600}
+
+/* Panah urutan di judul LOT */
+.sortarrow{border:0;background:transparent;padding:0 4px;margin-left:2px;font-size:calc(15px*var(--f,1));line-height:1;color:var(--ink);cursor:pointer;min-height:0;width:auto;vertical-align:middle}
+.sortback{position:fixed;inset:0;z-index:60}
+.sortmenu{position:fixed;z-index:61;background:#fff;border:1.5px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;min-width:180px}
+.sortmenu button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:11px 12px;border-radius:8px;font-size:15px;font-weight:700;text-align:left;color:var(--ink);min-height:0}
+.sortmenu button.on{background:#eef1f4}
+.sortmenu i{font-style:normal;width:16px;text-align:center}
