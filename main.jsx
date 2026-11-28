@@ -37,6 +37,8 @@ async function readXlsx(buf){
  }).join("\n");
 }
 function splitLine(l,d){const o=[];let c="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(ch==='"'){if(q&&l[i+1]==='"'){c+='"';i++}else q=!q}else if(ch===d&&!q){o.push(c);c=""}else c+=ch}o.push(c);return o.map(x=>x.trim())}
+function lotCmp(x,y){x=String(x||"").trim().toUpperCase();y=String(y||"").trim().toUpperCase();const ex=x===""||x==="0",ey=y===""||y==="0";if(ex||ey)return ex===ey?0:ex?1:-1;return x.localeCompare(y,"id",{numeric:true,sensitivity:"base"})}
+const LIM={so:40,lot:30,style:60,ket:200,qty:10000000};
 function parseImport(text,existing){
  const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim());
  const d=lines.some(l=>l.includes("\t"))?"\t":lines.some(l=>l.includes(";"))?";":",";
@@ -48,7 +50,7 @@ function parseImport(text,existing){
   const g=k=>m[k]===undefined?"":(c[m[k]]||"");
   const so=g("so");if(!so){skip++;return}
   const key=so.toLowerCase();if(seen.has(key)){skip++;return}seen.add(key);
-  const q=Number(g("qty"));ok.push({so,qty:Number.isFinite(q)&&q>=0?q:0,lot:g("lot").toUpperCase(),style:g("style"),ket:g("ket")});
+  const q=Number(g("qty"));ok.push({so:so.slice(0,LIM.so),qty:Number.isFinite(q)&&q>=0&&q<=LIM.qty?q:0,lot:g("lot").toUpperCase().slice(0,LIM.lot),style:g("style").slice(0,LIM.style),ket:g("ket").slice(0,LIM.ket)});
  });
  return {ok,skip};
 }
@@ -62,7 +64,7 @@ function App(){
  const [rows,setRows]=useState([]),[status,setStatus]=useState("Menghubungkan...");
  const [search,setSearch]=useState(""),[lotFilter,setLotFilter]=useState("Semua LOT");
  const [listening,setListening]=useState(false),recRef=useRef(null);
- function voiceToSO(t){const W={nol:"0",kosong:"0",satu:"1",se:"1",dua:"2",tiga:"3",empat:"4",lima:"5",enam:"6",tujuh:"7",delapan:"8",sembilan:"9",zero:"0",one:"1",two:"2",three:"3",four:"4",five:"5",six:"6",seven:"7",eight:"8",nine:"9"};let x=String(t||"").toLowerCase().replace(/[.,!?]/g," ").split(/\s+/).filter(Boolean).map(w=>W[w]!==undefined?W[w]:w);let out="";x.forEach((w,i)=>{const prev=x[i-1];out+=(i&&!(/^\d+$/.test(w)&&/^\d+$/.test(prev))?" ":"")+w});return out.trim()}
+ function voiceToSO(t){const W={nol:"0",kosong:"0",satu:"1",se:"1",dua:"2",tiga:"3",empat:"4",lima:"5",enam:"6",tujuh:"7",delapan:"8",sembilan:"9",zero:"0",one:"1",two:"2",three:"3",four:"4",five:"5",six:"6",seven:"7",eight:"8",nine:"9"};let x=String(t||"").toLowerCase().replace(/[.,!?]/g," ").split(/\s+/).filter(w=>w&&!["so","s.o","nomor","no","cari"].includes(w)).map(w=>W[w]!==undefined?W[w]:w);let out="";x.forEach((w,i)=>{const prev=x[i-1];out+=(i&&!(/^\d+$/.test(w)&&/^\d+$/.test(prev))?" ":"")+w});return out.trim()}
  function startVoice(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){alert("Pencarian suara tidak didukung di browser ini. Gunakan Chrome.");return}if(listening&&recRef.current){recRef.current.stop();return}const r=new SR();r.lang="id-ID";r.interimResults=true;r.maxAlternatives=1;r.continuous=false;r.onstart=()=>setListening(true);r.onend=()=>{setListening(false);recRef.current=null};r.onerror=e=>{setListening(false);if(e.error==="not-allowed"||e.error==="service-not-allowed")alert("Izin mikrofon ditolak. Aktifkan izin mikrofon untuk aplikasi ini.")};r.onresult=e=>{let t="";for(let i=0;i<e.results.length;i++)t+=e.results[i][0].transcript;setSearch(voiceToSO(t))};recRef.current=r;try{r.start()}catch(err){setListening(false)}}
  const [modal,setModal]=useState(false),[editing,setEditing]=useState(null);
  const [form,setForm]=useState({so:"",qty:"",lot:"",style:"",ket:""}),[error,setError]=useState("");
@@ -176,7 +178,7 @@ function App(){
  const sheets=[...new Set([...(control.sheetNumbers||[1,2,3]),...rows.map(sheetOf)])].sort((a,b)=>a-b);
  const sheetRows=useMemo(()=>rows.filter(r=>sheetOf(r)===sheet),[rows,sheet]);
  const lots=useMemo(()=>["Semua LOT",...new Set(sheetRows.map(r=>r.lot).filter(Boolean).sort())],[sheetRows]);
- const filtered=useMemo(()=>sheetRows.filter(r=>(String(r.so).toLowerCase().includes(search.toLowerCase())||String(r.ket||"").toLowerCase().includes(search.toLowerCase())||String(r.style||"").toLowerCase().includes(search.toLowerCase()))&&(lotFilter==="Semua LOT"||r.lot===lotFilter)).map((r,i)=>[r,i]).sort((a,b)=>{const todo=r=>{const l=String(r.lot||"").trim();return /\bbaru\b/i.test(l)||l===""||l==="0"||(Number(String(r.qty).replace(/[^0-9.-]/g,""))||0)===0?0:1},za=todo(a[0]),zb=todo(b[0]);return za-zb||a[1]-b[1]}).map(x=>x[0]),[sheetRows,search,lotFilter]);
+ const filtered=useMemo(()=>sheetRows.filter(r=>(String(r.so).toLowerCase().includes(search.toLowerCase())||String(r.ket||"").toLowerCase().includes(search.toLowerCase())||String(r.style||"").toLowerCase().includes(search.toLowerCase()))&&(lotFilter==="Semua LOT"||r.lot===lotFilter)).map((r,i)=>[r,i]).sort((a,b)=>{const todo=r=>{const l=String(r.lot||"").trim();return /\bbaru\b/i.test(l)||l===""||l==="0"||(Number(String(r.qty).replace(/[^0-9.-]/g,""))||0)===0?0:1},za=todo(a[0]),zb=todo(b[0]);return za-zb||lotCmp(a[0].lot,b[0].lot)||a[1]-b[1]}).map(x=>x[0]),[sheetRows,search,lotFilter]);
  const selRows=filtered.filter(r=>sel.includes(r.id));
  const allSel=filtered.length>0&&selRows.length===filtered.length;
  const toggle=id=>setSel(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id]);
@@ -186,8 +188,10 @@ function App(){
  async function save(e){
   e.preventDefault();setError("");
   const so=form.so.trim(),lot=form.lot.trim();
-  if(!so||form.qty===""||!lot){setError("SO, QTY, dan LOT wajib diisi.");return}
+  if(!so||form.qty===""){setError("SO dan QTY wajib diisi. LOT boleh kosong.");return}
   const qty=Number(form.qty);if(!Number.isFinite(qty)||qty<0){setError("QTY harus berupa angka 0 atau lebih.");return}
+  if(qty>LIM.qty){setError("QTY terlalu besar (maksimal "+LIM.qty.toLocaleString("id-ID")+").");return}
+  if(so.length>LIM.so||lot.length>LIM.lot||form.style.trim().length>LIM.style||form.ket.trim().length>LIM.ket){setError("Isian terlalu panjang. Maksimal SO "+LIM.so+", LOT "+LIM.lot+", STYLE "+LIM.style+", KET "+LIM.ket+" karakter.");return}
   try{
    const duplicate=sheetRows.find(r=>String(r.so).toLowerCase()===so.toLowerCase()&&r.id!==editing?.id);
    if(duplicate){setError("Nomor SO sudah ada di "+label(sheet)+". Gunakan SO yang berbeda atau edit data tersebut.");alert("SO "+so+" sudah ada di "+label(sheet)+".\nData gagal disimpan.");return}
@@ -203,7 +207,7 @@ function App(){
   if(!canDeleteStock){alert("Izin hapus data sedang OFF. Hanya Admin yang bisa menghapus.");return}
   if(!list.length)return;
   const msg=list.length===1?"Hapus data SO "+list[0].so+" (QTY "+list[0].qty+", LOT "+list[0].lot+")?\nBerlaku untuk semua pengguna.":"Hapus "+list.length+" data terpilih?\nBerlaku untuk semua pengguna.";
-  if(!window.confirm(msg))return;
+  if(list.length>=5){const t=window.prompt(msg+"\n\nKetik HAPUS (huruf besar) untuk melanjutkan:");if(String(t||"").trim()!=="HAPUS")return}else if(!window.confirm(msg))return;
   try{
    for(let i=0;i<list.length;i+=400){const b=writeBatch(db);list.slice(i,i+400).forEach(r=>b.delete(doc(db,"stockItems",r.id)));await commit(b.commit())}
    setSel(v=>v.filter(x=>!list.some(r=>r.id===x)));clearTimeout(timer.current);setUndo(list);timer.current=setTimeout(()=>setUndo(null),10000);

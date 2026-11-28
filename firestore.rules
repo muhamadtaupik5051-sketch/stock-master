@@ -25,6 +25,15 @@ service cloud.firestore {
         && controlData().get(field, false) == true;
     }
 
+    function validItem() {
+      let d = request.resource.data;
+      return d.so is string && d.so.size() > 0 && d.so.size() <= 40
+        && d.qty is number && d.qty >= 0 && d.qty <= 10000000
+        && d.lot is string && d.lot.size() <= 30
+        && d.get('style', '') is string && d.get('style', '').size() <= 60
+        && d.get('ket', '') is string && d.get('ket', '').size() <= 200;
+    }
+
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow list: if isAdmin();
@@ -59,10 +68,10 @@ service cloud.firestore {
 
     match /stockItems/{itemId} {
       allow read: if signedIn() && (isAdmin() || appActive());
-      allow create: if itemId != '_meta' && (
+      allow create: if itemId != '_meta' && validItem() && (
         isAdmin() || publicCan('allowAddStock')
       );
-      allow update: if itemId != '_meta' && (
+      allow update: if itemId != '_meta' && validItem() && (
         isAdmin() || publicCan('allowEditStock')
       );
       allow delete: if itemId != '_meta' && (
