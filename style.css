@@ -213,3 +213,6 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 
 /* Pencarian suara */
 .vbtn{border:0;background:transparent;padding:4px;display:flex;align-items:center;justify-content:center;color:var(--mut);cursor:pointer;flex:0 0 auto;min-height:0;width:auto}.vbtn.on{color:#fff;background:#dc2626;border-radius:50%;animation:vpulse 1s infinite}@keyframes vpulse{50%{opacity:.6}}
+
+/* Pilihan urutan */
+.sortbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin:0 0 8px}.sortbar button{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font-weight:700;color:var(--ink);min-height:0;width:auto;font-size:13px}.sortbar button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
