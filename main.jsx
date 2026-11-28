@@ -39,6 +39,45 @@ async function readXlsx(buf){
 function splitLine(l,d){const o=[];let c="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(ch==='"'){if(q&&l[i+1]==='"'){c+='"';i++}else q=!q}else if(ch===d&&!q){o.push(c);c=""}else c+=ch}o.push(c);return o.map(x=>x.trim())}
 function lotCmp(x,y){x=String(x||"").trim().toUpperCase();y=String(y||"").trim().toUpperCase();const ex=x===""||x==="0",ey=y===""||y==="0";if(ex||ey)return ex===ey?0:ex?1:-1;return x.localeCompare(y,"id",{numeric:true,sensitivity:"base"})}
 const LIM={so:40,lot:30,style:60,ket:200,qty:10000000};
+const CRC_T=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function zipStore(files){
+ const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+ files.forEach(f=>{const nm=enc.encode(f.name),data=enc.encode(f.text),crc=crc32(data),sz=data.length;
+  const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(12,0x21,true);h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
+  parts.push(new Uint8Array(h.buffer),nm,data);
+  const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(14,0x21,true);c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+  cd.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+sz});
+ const cdSize=cd.reduce((t,x)=>t+x.length,0),e=new DataView(new ArrayBuffer(22));
+ e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
+ return new Blob([...parts,...cd,new Uint8Array(e.buffer)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})
+}
+const xEsc=v=>String(v==null?"":v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+function sheetXml(list){
+ const H=["SO","QTY","LOT","STYLE","KET"],W=[18,10,12,22,34];
+ const rowsX=[H,...list.map(r=>[r.so,r.qty,r.lot,r.style||"",r.ket||""])];
+ let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+W.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join("")+'</cols><sheetData>';
+ rowsX.forEach((row,ri)=>{x+='<row r="'+(ri+1)+'">';row.forEach((v,ci)=>{const ref="ABCDE"[ci]+(ri+1);const n=Number(v);
+  if(ri>0&&ci===1&&String(v).trim()!==""&&Number.isFinite(n))x+='<c r="'+ref+'"><v>'+n+'</v></c>';
+  else x+='<c r="'+ref+'"'+(ri===0?' s="1"':'')+' t="inlineStr"><is><t xml:space="preserve">'+xEsc(v)+'</t></is></c>'});x+='</row>'});
+ return x+'</sheetData></worksheet>'
+}
+function buildXlsx(sheetsIn){
+ const used=new Set(),sh=sheetsIn.map(s=>{let nm=String(s.name||"Lembar").replace(/[\\\/\?\*\[\]:]/g," ").trim().slice(0,31)||"Lembar",k=nm,i=2;while(used.has(k.toLowerCase())){const suf=" ("+i++ +")";k=nm.slice(0,31-suf.length)+suf}used.add(k.toLowerCase());return{name:k,rows:s.rows}});
+ const files=[
+  {name:"[Content_Types].xml",text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sh.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>'},
+  {name:"_rels/.rels",text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+  {name:"xl/workbook.xml",text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sh.map((s,i)=>'<sheet name="'+xEsc(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>'},
+  {name:"xl/_rels/workbook.xml.rels",text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sh.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="rId'+(sh.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'},
+  {name:"xl/styles.xml",text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF5C518"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'},
+  ...sh.map((s,i)=>({name:"xl/worksheets/sheet"+(i+1)+".xml",text:sheetXml(s.rows)}))
+ ];
+ return zipStore(files)
+}
+function orderRows(list,mode){
+ const todo=r=>{const l=String(r.lot||"").trim();return /\bbaru\b/i.test(l)||l===""||l==="0"||(Number(String(r.qty).replace(/[^0-9.-]/g,""))||0)===0?0:1};
+ return list.map((r,i)=>[r,i]).sort((a,b)=>todo(a[0])-todo(b[0])||(mode==="lot"?lotCmp(a[0].lot,b[0].lot):0)||a[1]-b[1]).map(x=>x[0])
+}
 function parseImport(text,existing){
  const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim());
  const d=lines.some(l=>l.includes("\t"))?"\t":lines.some(l=>l.includes(";"))?";":",";
@@ -242,6 +281,16 @@ function App(){
    setImp(null);
   }catch(e){alert("Gagal impor: "+e.message);setImp(v=>v&&{...v,busy:false})}
  }
+ const [dlMenu,setDlMenu]=useState(null);
+ function openDlMenu(e){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setDlMenu(v=>v?null:{x:Math.max(8,Math.min(r.left-120,window.innerWidth-260)),y:r.bottom+6})}
+ function saveBlob(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+ function exportXlsx(all){
+  try{
+   const tgl=new Date().toISOString().slice(0,10);
+   if(all){const list=sheets.map(n=>({name:label(n),rows:orderRows(rows.filter(r=>sheetOf(r)===n),sortMode)}));saveBlob(buildXlsx(list),"stock-master-semua-lembar-"+tgl+".xlsx")}
+   else saveBlob(buildXlsx([{name:label(sheet),rows:filtered}]),"stock-master-"+label(sheet).replace(/[^\w\-]+/g,"-")+".xlsx");
+  }catch(e){alert("Gagal membuat file Excel: "+e.message)}
+ }
  function exportCSV(){
   const data=[["SO","QTY","LOT","STYLE","KET"],...filtered.map(r=>[r.so,r.qty,r.lot,r.style||"",r.ket||""])];
   const csv=data.map(row=>row.map(v=>`"${String(v??"").replaceAll('"','""')}"`).join(",")).join("\n");
@@ -255,10 +304,11 @@ function App(){
   <section className="panel">
    <div className="tabs">{sheets.map(n=><button key={n} className={"tab"+(n===sheet?" active":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("")}}>{label(n)}</button>)}{canAddSheet&&<button className="tab add" title="Tambah lembar" onClick={addSheet}><Plus size={16}/></button>}</div>
    <div className="toolbar"><div><h2>Daftar barang • {label(sheet)} {isAdmin&&<button className="rename" title="Ubah nama lembar" onClick={renameSheet}><Edit3 size={15}/></button>} {canDeleteSheet&&<button className="rename" title="Hapus lembar" onClick={deleteSheet}><Trash2 size={15}/></button>}</h2><p>Data SO, jumlah, lot, dan keterangan</p></div></div>
-   <div className="filters">{canAddStock&&<button className="primary" onClick={openNew}><Plus size={18}/> Tambah</button>}<label className="search"><Search size={18}/><input placeholder="Cari SO" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" className="vbtn" aria-label="Hapus pencarian" onClick={()=>setSearch("")}><X size={16}/></button>}<button type="button" className={"vbtn"+(listening?" on":"")} title="Cari dengan suara" aria-label="Cari dengan suara" onClick={startVoice}>{listening?<MicOff size={18}/>:<Mic size={18}/>}</button></label>{canAddStock&&<button className="secondary" title="Impor dari Excel" aria-label="Impor dari Excel" onClick={()=>setImp({text:""})}><Upload size={17}/><span className="lbl">Impor</span></button>}<button className="secondary" title="Unduh Excel/CSV" aria-label="Unduh Excel/CSV" onClick={exportCSV}><Download size={17}/><span className="lbl">Excel/CSV</span></button></div>
+   <div className="filters">{canAddStock&&<button className="primary" onClick={openNew}><Plus size={18}/> Tambah</button>}<label className="search"><Search size={18}/><input placeholder="Cari SO" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" className="vbtn" aria-label="Hapus pencarian" onClick={()=>setSearch("")}><X size={16}/></button>}<button type="button" className={"vbtn"+(listening?" on":"")} title="Cari dengan suara" aria-label="Cari dengan suara" onClick={startVoice}>{listening?<MicOff size={18}/>:<Mic size={18}/>}</button></label>{canAddStock&&<button className="secondary" title="Impor dari Excel" aria-label="Impor dari Excel" onClick={()=>setImp({text:""})}><Upload size={17}/><span className="lbl">Impor</span></button>}<button className="secondary" title="Unduh Excel/CSV" aria-label="Unduh Excel/CSV" onClick={openDlMenu}><Download size={17}/><span className="lbl">Excel/CSV</span></button></div>
    {canDeleteStock&&selRows.length>0&&<div className="bulk"><span>{selRows.length} data dipilih{sel.length>selRows.length?" (+"+(sel.length-selRows.length)+" di lembar/filter lain)":""}</span><div><button className="secondary" onClick={()=>setSel([])}>Batal pilih</button><button className="dangerbtn" onClick={()=>deleteRows(selRows)}><Trash2 size={16}/> Hapus terpilih</button></div></div>}
    <div className="zooms"><div className="zoom"><span>Tabel</span><button type="button" aria-label="Perkecil tabel" onClick={()=>zoom(-.1)}><Minus size={15}/></button><b title="Ketuk untuk kembali 100%" onClick={()=>zoom(1-z)}>{Math.round(z*100)}%</b><button type="button" aria-label="Perbesar tabel" onClick={()=>zoom(.1)}><Plus size={15}/></button></div>
    <div className="zoom"><span>Huruf</span><button type="button" aria-label="Perkecil huruf" onClick={()=>fsize(-.1)}><span style={{fontSize:12,fontWeight:700}}>A</span></button><b title="Ketuk untuk kembali 100%" onClick={()=>fsize(1-fs)}>{Math.round(fs*100)}%</b><button type="button" aria-label="Perbesar huruf" onClick={()=>fsize(.1)}><span style={{fontSize:19,fontWeight:700}}>A</span></button></div></div>
+   {dlMenu&&<><div className="sortback" onClick={()=>setDlMenu(null)}/><div className="sortmenu dl" style={{left:dlMenu.x,top:dlMenu.y}}><button type="button" onClick={()=>{setDlMenu(null);exportXlsx(false)}}><i>📄</i><span>Excel (.xlsx)<small>Lembar ini, sesuai tampilan</small></span></button><button type="button" onClick={()=>{setDlMenu(null);exportXlsx(true)}}><i>📚</i><span>Excel semua lembar<small>Satu file, satu tab per lembar</small></span></button><button type="button" onClick={()=>{setDlMenu(null);exportCSV()}}><i>🧾</i><span>CSV<small>Lembar ini, sesuai tampilan</small></span></button></div></>}
    {sortMenu&&<><div className="sortback" onClick={()=>setSortMenu(null)}/><div className="sortmenu" style={{left:sortMenu.x,top:sortMenu.y}}><button type="button" className={sortMode==="lot"?"on":""} onClick={()=>{pickSort("lot");setSortMenu(null)}}><i>{sortMode==="lot"?"●":"○"}</i>LOT (A→Z)</button><button type="button" className={sortMode==="terbaru"?"on":""} onClick={()=>{pickSort("terbaru");setSortMenu(null)}}><i>{sortMode==="terbaru"?"●":"○"}</i>Terbaru</button><button type="button" className={grouped?"on":""} onClick={()=>{toggleGroupMode();setSortMenu(null)}}><i>{grouped?"☑":"☐"}</i>Per LOT (ringkas)</button></div></>}
    <div className="tablewrap" style={{"--z":z,"--f":fs}}><table style={{width:totalW,minWidth:"100%"}}><colgroup>{COLS.map(c=><col key={c} style={{width:Math.round(cw[c]*z)}}/>)}</colgroup><thead><tr>{COLS.map(c=>c==="chk"?<th key={c} className="chk">{<input type="checkbox" title="Pilih semua" checked={allSel} onChange={()=>setSel(allSel?[]:filtered.map(r=>r.id))}/>}</th>:<th key={c}>{HEAD[c]}{c==="lot"&&<button type="button" className="sortarrow" title="Urutkan LOT" aria-label="Urutkan LOT" onClick={openSortMenu}>▾</button>}<span className="rz" title="Geser untuk ubah lebar (ketuk 2x untuk reset)" onPointerDown={e=>startRz(e,c)} onDoubleClick={()=>resetRz(c)}/></th>)}</tr></thead><tbody>
     {shown.map(it=>it.g?<tr key={"g"+it.key} className="grp" onClick={()=>toggleGrp(it.key)}><td colSpan="7"><span className="car">{it.open?"▾":"▸"}</span><b>{it.key}</b><small>{it.n} data • QTY {it.q.toLocaleString("id-ID")}</small></td></tr>:renderRow(it))}

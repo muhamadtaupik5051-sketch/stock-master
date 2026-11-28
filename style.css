@@ -227,3 +227,5 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 .sortmenu button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:11px 12px;border-radius:8px;font-size:15px;font-weight:700;text-align:left;color:var(--ink);min-height:0}
 .sortmenu button.on{background:#eef1f4}
 .sortmenu i{font-style:normal;width:16px;text-align:center}
+
+.sortmenu.dl{min-width:240px}.sortmenu.dl button{align-items:flex-start}.sortmenu.dl span{display:flex;flex-direction:column}.sortmenu.dl small{font-weight:500;color:var(--mut);font-size:12px;margin-top:2px}
