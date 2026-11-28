@@ -216,3 +216,6 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 
 /* Pilihan urutan */
 .sortbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin:0 0 8px}.sortbar button{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font-weight:700;color:var(--ink);min-height:0;width:auto;font-size:13px}.sortbar button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* Kelompok LOT */
+.grp td{background:#e9edf1;cursor:pointer;padding:8px 10px;text-align:left;font-size:calc(14px*var(--f,1));border-bottom:1px solid var(--line)}.grp .car{display:inline-block;width:18px;color:var(--mut)}.grp b{font-weight:800}.grp small{margin-left:10px;color:var(--mut);font-weight:600}
