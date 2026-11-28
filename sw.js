@@ -1,5 +1,5 @@
 // Service worker sederhana: menyimpan tampilan aplikasi agar bisa dibuka tanpa sinyal.
-const C = "stock-master-v9-unduh";
+const C = "stock-master-v11-finish-good";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(C).then(c => c.addAll(["/", "/manifest.webmanifest", "/icon-192.png"])).then(() => self.skipWaiting()));
 });

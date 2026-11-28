@@ -229,3 +229,7 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 .sortmenu i{font-style:normal;width:16px;text-align:center}
 
 .sortmenu.dl{min-width:240px}.sortmenu.dl button{align-items:flex-start}.sortmenu.dl span{display:flex;flex-direction:column}.sortmenu.dl small{font-weight:500;color:var(--mut);font-size:12px;margin-top:2px}
+
+/* Lembar aktif */
+.tab.off{opacity:.55;border-style:dashed}
+.sheet-ctl{margin:10px 0;padding-top:10px;border-top:1px solid var(--line)}.sheet-ctl>b{display:block;font-size:15px}.sheet-ctl>small{display:block;color:var(--mut);margin:2px 0 6px}
