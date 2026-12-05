@@ -64,6 +64,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /adminMessages/{msgId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'text', 'createdAt', 'uid', 'read'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 300
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('name', '').size() <= 40
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.read == false;
+      allow read, update, delete: if isAdmin();
+    }
+
     match /stockItems/_meta {
       allow read: if signedIn() && (isAdmin() || appActive());
       allow create, update: if isAdmin();

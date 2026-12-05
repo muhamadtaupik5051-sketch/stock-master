@@ -246,3 +246,17 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 .pick-card:active{background:#f4f6f8;border-color:var(--ink)}.pick-card.off{opacity:.6;border-style:dashed}
 
 .picker h2{margin:4px 0 14px}.pick-card{flex-direction:row;align-items:center;padding:20px 44px 20px 18px}
+
+/* Layar masa berlaku habis */
+.login-logo.warn{background:#f59e0b;color:#fff}
+.login-date{margin:-4px 0 10px;color:var(--mut);font-weight:700}
+.wa-btn{display:flex;align-items:center;justify-content:center;text-decoration:none;border-radius:12px;background:#1c8a5a;color:#fff;font-weight:800;font-size:16px}
+.link-btn{display:block;margin:14px auto 0;border:0;background:transparent;color:var(--mut);text-decoration:underline;font-size:14px;min-height:0;width:auto;padding:6px}
+
+/* Pesan ke admin */
+.modal textarea{width:100%;min-height:110px;border:1.5px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:16px;resize:vertical}
+.msg-count{display:block;text-align:right;color:var(--mut)}
+.badge{display:inline-block;background:var(--red);color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;margin-left:6px}
+.msg-list{max-height:280px;overflow:auto}.msg{border:1.5px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}.msg.unread{border-color:var(--acc);background:#fffbea}.msg p{margin:4px 0;white-space:pre-wrap;word-break:break-word}.msg small{color:var(--mut)}
+.msg-actions{display:flex;gap:8px;flex-wrap:wrap}.msg-actions button{min-height:36px;width:auto;padding:0 12px;font-size:13px}
+.foot-link{border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;padding:0;cursor:pointer;min-height:0;width:auto}
