@@ -236,3 +236,13 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 
 /* Masa berlaku */
 .exp-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.exp-row input{width:72px;min-height:42px;border:1.5px solid var(--line);border-radius:10px;padding:0 10px;font-size:16px;text-align:center}.exp-row select{min-height:42px;border:1.5px solid var(--line);border-radius:10px;padding:0 10px;font-size:16px;background:#fff}.exp-row button{min-height:42px;width:auto;padding:0 14px}
+
+/* Pilih lembar */
+.picker h2{margin:4px 0 2px;font:800 30px/1.1 var(--cond)}.picker-sub{margin:0 0 14px;color:var(--mut)}
+.pick-grid{display:grid;gap:12px}
+.pick-card{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;min-height:0;text-align:left;padding:16px 44px 16px 18px;border:2px solid var(--line);border-radius:16px;background:#fff;color:var(--ink)}
+.pick-card b{font:800 26px/1.1 var(--cond);letter-spacing:.3px}.pick-card small{color:var(--mut);font-size:14px}
+.pick-card .go{position:absolute;right:18px;top:50%;transform:translateY(-50%);font-size:30px;color:var(--mut)}
+.pick-card:active{background:#f4f6f8;border-color:var(--ink)}.pick-card.off{opacity:.6;border-style:dashed}
+
+.picker h2{margin:4px 0 14px}.pick-card{flex-direction:row;align-items:center;padding:20px 44px 20px 18px}
