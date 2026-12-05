@@ -18,7 +18,11 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/appControl/main).data;
     }
     function appActive() {
-      return !controlExists() || controlData().get('active', true) == true;
+      return !controlExists() || (
+        controlData().get('active', true) == true
+        && (controlData().get('expiresAt', null) == null
+          || request.time.toMillis() < controlData().get('expiresAt', 0))
+      );
     }
     function publicCan(field) {
       return signedIn() && appActive() && controlExists()
