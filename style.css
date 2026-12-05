@@ -265,3 +265,11 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 .scan-box{margin:4px 0 12px;padding:10px;border:1.5px dashed var(--line);border-radius:12px;background:#fafbfc}
 .scan-btns{display:flex;gap:8px;flex-wrap:wrap}.scan-btns button{display:inline-flex;align-items:center;gap:6px;min-height:44px;width:auto;padding:0 14px}
 .scan-box small{display:block;margin-top:6px;color:var(--mut)}
+
+/* Scan langsung */
+.live-ov{position:fixed;inset:0;z-index:95;background:#000;display:flex;flex-direction:column}
+.live-ov video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.live-frame{position:absolute;left:5%;right:5%;top:20%;bottom:32%;border:3px solid var(--acc);border-radius:14px;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.32)}
+.live-bar{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));background:rgba(0,0,0,.78);color:#fff;display:flex;flex-direction:column;gap:8px}
+.live-bar b{font:700 20px/1 var(--cond)}.live-bar span{font-size:15px}
+.live-bar button{min-height:46px;border:0;border-radius:12px;background:#fff;color:#1f2328;font-weight:700;font-size:16px;width:auto}

@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 import {createUserWithEmailAndPassword,onAuthStateChanged,signInAnonymously,signInWithEmailAndPassword,signOut} from "firebase/auth";
 import {addDoc,collection,deleteDoc,doc,getDoc,getDocs,onSnapshot,limit,orderBy,query,serverTimestamp,setDoc,updateDoc,writeBatch} from "firebase/firestore";
 import {accountAuth,auth,db} from "./firebase";
-import {Search,Plus,Download,Package,RefreshCw,Edit3,Trash2,X,Wifi,WifiOff,Upload,Minus,Boxes,Filter,Users,ShieldCheck,UserPlus,UserCog,Mic,MicOff,Hourglass,Camera,Image as ImageIcon} from "lucide-react";
+import {Search,Plus,Download,Package,RefreshCw,Edit3,Trash2,X,Wifi,WifiOff,Upload,Minus,Boxes,Filter,Users,ShieldCheck,UserPlus,UserCog,Mic,MicOff,Hourglass,Camera,Image as ImageIcon,ScanLine} from "lucide-react";
 import "./style.css";
 
 async function readXlsx(buf){
@@ -89,15 +89,18 @@ function parseLabel(text){
  if(m)style=(m[1]+fixDig(m[2])+"-"+fixDig(m[3])).toUpperCase();
  return{so,style}
 }
-async function prepLabel(file){
- const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
- const target=2400,sc=Math.min(2.2,Math.max(1,target/bmp.width)),w=Math.round(bmp.width*sc),h=Math.round(bmp.height*sc);
- const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(bmp,0,0,w,h);
+function prepCanvas(src,sw,sh){
+ const target=2400,sc=Math.min(2.2,Math.max(1,target/sw)),w=Math.round(sw*sc),h=Math.round(sh*sc);
+ const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(src,0,0,w,h);
  const img=g.getImageData(0,0,w,h),d=img.data;let lo=255,hi=0;const gray=new Uint8Array(w*h);
  for(let i=0,j=0;i<d.length;i+=4,j++){const v=Math.round(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);gray[j]=v;if(v<lo)lo=v;if(v>hi)hi=v}
  const lo2=lo+(hi-lo)*0.02,hi2=hi-(hi-lo)*0.02,k=255/Math.max(1,hi2-lo2);
  for(let i=0,j=0;i<d.length;i+=4,j++){let v=(gray[j]-lo2)*k;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
  g.putImageData(img,0,0);return c
+}
+async function prepLabel(file){
+ const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
+ return prepCanvas(bmp,bmp.width,bmp.height)
 }
 function parseImport(text,existing){
  const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim());
@@ -129,9 +132,10 @@ function App(){
  function toggleGroupMode(){const v=!grouped;setGrouped(v);try{localStorage.setItem("sm-group",v?"1":"0")}catch(e){}}
  const [sortMenu,setSortMenu]=useState(null);
  const [picked,setPicked]=useState(false);
+ const [liveOpen,setLiveOpen]=useState(false),[liveMsg,setLiveMsg]=useState(""),liveVideo=useRef(null);
  const [scanBusy,setScanBusy]=useState(false),[scanPct,setScanPct]=useState(0),[scanInfo,setScanInfo]=useState(null),scanCam=useRef(null),scanGal=useRef(null),scanTimer=useRef(null);
  const [msgs,setMsgs]=useState([]),[msgOpen,setMsgOpen]=useState(false),[msgName,setMsgName]=useState(""),[msgText,setMsgText]=useState(""),[msgBusy,setMsgBusy]=useState(false),[msgErr,setMsgErr]=useState(""),[msgDone,setMsgDone]=useState(false);
- const [nowTs,setNowTs]=useState(Date.now()),[expN,setExpN]=useState(1),[expU,setExpU]=useState("bulan");
+ const [nowTs,setNowTs]=useState(Date.now()),[expN,setExpN]=useState(null),[expU,setExpU]=useState(null);
  useEffect(()=>{const t=setInterval(()=>setNowTs(Date.now()),30000);return()=>clearInterval(t)},[]);
  function openSortMenu(e){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setSortMenu(v=>v?null:{x:Math.max(8,Math.min(r.left-10,window.innerWidth-200)),y:r.bottom+6})}
  function pickSort(m){setSortMode(m);try{localStorage.setItem("sm-sort",m)}catch(e){}}
@@ -268,7 +272,7 @@ function App(){
  async function deleteMsg(m){if(!window.confirm("Hapus pesan ini?"))return;try{await deleteDoc(doc(db,"adminMessages",m.id))}catch(e){setControlError("Gagal: "+e.message)}}
  const fmtDate=t=>new Date(t).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"});
  function fmtLeft(ms){const d=Math.floor(ms/864e5),h=Math.floor(ms%864e5/36e5),m=Math.floor(ms%36e5/6e4);return d>0?d+" hari "+h+" jam":h>0?h+" jam "+m+" menit":Math.max(1,m)+" menit"}
- function setExpiry(){const n=Math.min(999,Math.max(1,Math.floor(Number(expN))||1)),d=new Date();if(expU==="hari")d.setDate(d.getDate()+n);else if(expU==="minggu")d.setDate(d.getDate()+7*n);else if(expU==="bulan")d.setMonth(d.getMonth()+n);else d.setFullYear(d.getFullYear()+n);setExpN(n);saveControl({expiresAt:Math.round(d.getTime())})}
+ function setExpiry(){const n=Math.min(999,Math.max(1,Math.floor(Number(expN===null?(control.expiryN||1):expN))||1)),u=expU===null?(control.expiryUnit||"bulan"):expU,d=new Date();if(u==="menit")d.setMinutes(d.getMinutes()+n);else if(u==="jam")d.setHours(d.getHours()+n);else if(u==="hari")d.setDate(d.getDate()+n);else if(u==="minggu")d.setDate(d.getDate()+7*n);else if(u==="bulan")d.setMonth(d.getMonth()+n);else d.setFullYear(d.getFullYear()+n);saveControl({expiresAt:Math.round(d.getTime()),expiryN:n,expiryUnit:u}).then(ok=>{if(ok){setExpN(null);setExpU(null)}})}
  function clearExpiry(){saveControl({expiresAt:null})}
  const visibleSheets=isAdmin?sheets:sheets.filter(n=>!sheetOff(n));
  useEffect(()=>{if(visibleSheets.length&&!visibleSheets.includes(sheet)){setSheet(visibleSheets[0]);setLotFilter("Semua LOT");setSearch("")}},[visibleSheets.join(","),sheet]);
@@ -305,6 +309,58 @@ function App(){
    setModal(false);
   }catch(e){setError("Gagal menyimpan: "+e.message)}
  }
+ const finishRef=useRef(null);
+ async function finishScan(so,style){
+  if(!so){setForm(f=>({...f,style:style||f.style}));setError("Nomor SO di label tidak terbaca. Foto ulang lebih dekat dan terang, atau isi manual.");return false}
+  const so2=so.trim();
+  const duplicate=sheetRows.find(r=>String(r.so).toLowerCase()===so2.toLowerCase());
+  if(duplicate){setForm({so:so2,qty:"0",lot:"",style:style||"",ket:""});setError("SO "+so2+" sudah ada di "+label(sheet)+". Data tidak disimpan ganda.");return false}
+  if(!canAddStock){setError("Izin tambah data sedang OFF.");return false}
+  const ref=doc(collection(db,"stockItems"));
+  await commit(setDoc(ref,{so:so2,qty:0,lot:"",style:style||"",ket:"",sheet,updatedAt:serverTimestamp(),updatedBy:user?.uid||"anon",createdAt:serverTimestamp()}));
+  setModal(false);clearTimeout(scanTimer.current);setScanInfo({id:ref.id,so:so2,style:style||""});scanTimer.current=setTimeout(()=>setScanInfo(null),15000);
+  return true
+ }
+ finishRef.current=finishScan;
+ function startLive(){setError("");if(!navigator.onLine){setError("Scan langsung butuh internet. Gunakan tambah manual atau coba lagi saat online.");return}if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){setError("Kamera langsung tidak didukung di browser ini. Pakai Scan label (foto).");return}setLiveMsg("Membuka kamera...");setLiveOpen(true)}
+ useEffect(()=>{
+  if(!liveOpen)return;
+  let stop=false,stream=null,worker=null;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  (async()=>{
+   try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    if(stop){stream.getTracks().forEach(t=>t.stop());return}
+    const v=liveVideo.current;if(!v)return;v.srcObject=stream;await v.play().catch(()=>{});
+    setLiveMsg("Menyiapkan pembaca teks...");
+    const {createWorker}=await import("tesseract.js");
+    worker=await createWorker("eng",1,{});
+    if(stop){await worker.terminate();worker=null;return}
+    await worker.setParameters({tessedit_pageseg_mode:"6"});
+    setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik");
+    let last=null;
+    while(!stop){
+     if(v.readyState<2||!v.videoWidth){await sleep(200);continue}
+     const canvas=prepCanvas(v,v.videoWidth,v.videoHeight);
+     const r=parseLabel((await worker.recognize(canvas)).data.text);
+     if(stop)break;
+     if(r.so){
+      setLiveMsg("Terbaca: "+r.so+" • "+(r.style||"style belum terbaca")+" ... tahan");
+      if(last&&last.so===r.so&&(last.style===r.style||!last.style||!r.style)){
+       stop=true;const style=r.style||last.style;
+       try{await finishRef.current(r.so,style)}catch(err){setError("Scan gagal: "+err.message)}
+       setLiveOpen(false);break
+      }
+      last=r
+     }else{last=null;setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik")}
+     await sleep(250)
+    }
+   }catch(err){
+    if(!stop){setError(err&&err.name==="NotAllowedError"?"Izin kamera ditolak. Aktifkan izin kamera untuk aplikasi ini.":"Kamera/scan gagal: "+(err&&err.message||err));setLiveOpen(false)}
+   }
+  })();
+  return()=>{stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());if(worker)worker.terminate().catch(()=>{})}
+ },[liveOpen]);
  async function onScanFile(e){
   const file=e.target.files&&e.target.files[0];e.target.value="";if(!file)return;
   setError("");setScanBusy(true);setScanPct(0);
@@ -320,15 +376,7 @@ function App(){
     await worker.setParameters({tessedit_pageseg_mode:"11"});r2=(await worker.recognize(canvas)).data.text;
    }finally{await worker.terminate()}
    const a1=parseLabel(r1),a2=parseLabel(r2);
-   const so=a1.so||a2.so,style=a1.style||a2.style;
-   if(!so){setForm(f=>({...f,style:style||f.style}));setError("Nomor SO di label tidak terbaca. Foto ulang lebih dekat dan terang, atau isi manual.");return}
-   const so2=so.trim();
-   const duplicate=sheetRows.find(r=>String(r.so).toLowerCase()===so2.toLowerCase());
-   if(duplicate){setForm({so:so2,qty:"0",lot:"",style:style||"",ket:""});setError("SO "+so2+" sudah ada di "+label(sheet)+". Data tidak disimpan ganda.");return}
-   if(!canAddStock){setError("Izin tambah data sedang OFF.");return}
-   const ref=doc(collection(db,"stockItems"));
-   await commit(setDoc(ref,{so:so2,qty:0,lot:"",style:style||"",ket:"",sheet,updatedAt:serverTimestamp(),updatedBy:user?.uid||"anon",createdAt:serverTimestamp()}));
-   setModal(false);clearTimeout(scanTimer.current);setScanInfo({id:ref.id,so:so2,style:style||""});scanTimer.current=setTimeout(()=>setScanInfo(null),15000);
+   await finishScan(a1.so||a2.so,a1.style||a2.style);
   }catch(err){setError("Scan gagal: "+err.message)}
   finally{setScanBusy(false)}
  }
@@ -398,6 +446,7 @@ function App(){
    <div className="foot"><span><RefreshCw size={14}/> Sinkronisasi otomatis aktif</span><span>{filtered.length} dari {sheetRows.length} data</span></div>
   </section>
    </>:<section className="panel picker"><h2>Pilih lembar</h2>{visibleSheets.length===0&&<div className="empty"><b>Belum ada lembar aktif</b><span>Hubungi Admin.</span></div>}<div className="pick-grid">{visibleSheets.map(n=>{return <button type="button" key={n} className={"pick-card"+(sheetOff(n)?" off":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("");setPicked(true)}}><b>{label(n)}{sheetOff(n)?" • off":""}</b><span className="go">›</span></button>})}</div></section>}
+  {liveOpen&&<div className="live-ov"><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>Scan langsung</b><span>{liveMsg}</span><button type="button" onClick={()=>setLiveOpen(false)}>Tutup</button></div></div>}
   {msgModalJsx}
   <footer>FINISH GOOD <span>•</span> {isAdmin?"Admin: kontrol aplikasi dan seluruh data":"Akses publik sesuai izin Admin"}{!isAdmin&&<> <span>•</span> <button type="button" className="foot-link" onClick={openMsg}>Pesan ke Admin</button></>}</footer>
   {scanInfo&&<div className="toast"><span>Tersimpan: SO {scanInfo.so} • {scanInfo.style||"tanpa style"} • QTY 0</span><button onClick={()=>{const r=scanInfo;setScanInfo(null);openEdit({id:r.id,so:r.so,qty:0,lot:"",style:r.style,ket:""})}}>Edit QTY</button></div>}
@@ -408,7 +457,7 @@ function App(){
    {[["allowAddSheet","Tambah lembar"],["allowDeleteSheet","Hapus lembar"],["allowAddStock","Tambah data stok"],["allowEditStock","Edit data stok"],["allowDeleteStock","Hapus data stok"]].map(([key,label])=><div className="control-row" key={key}><div><b>{label}</b><small>{control[key]===true?"Pengguna umum diizinkan":"Hanya Admin yang diizinkan"}</small></div><button type="button" className={"switch "+(control[key]===true?"on":"")} onClick={()=>saveControl({[key]:control[key]!==true})}>{control[key]===true?"ON":"OFF"}</button></div>)}
    <div className="sheet-ctl"><b>Pesan dari pengguna{unreadMsgs>0&&<span className="badge">{unreadMsgs} baru</span>}</b>{msgs.length===0&&<small>Belum ada pesan.</small>}<div className="msg-list">{msgs.map(m=><div key={m.id} className={"msg"+(m.read?"":" unread")}><small>{m.name||"Tanpa nama"} • {m.createdAt&&m.createdAt.toMillis?fmtDate(m.createdAt.toMillis()):"baru saja"}</small><p>{m.text}</p><div className="msg-actions"><button type="button" className="secondary" onClick={()=>markMsg(m)}>{m.read?"Tandai belum dibaca":"Tandai dibaca"}</button><button type="button" className="secondary" onClick={()=>deleteMsg(m)}>Hapus</button></div></div>)}</div></div>
    <div className="sheet-ctl"><b>Lembar aktif</b><small>Lembar OFF disembunyikan dari pengguna umum. Admin tetap melihatnya (ditandai "off").</small>{sheets.map(n=><div className="control-row" key={n}><div><b>{label(n)}</b><small>{sheetOff(n)?"Nonaktif: disembunyikan dari pengguna umum":"Aktif: terlihat oleh semua pengguna"}</small></div><button type="button" className={"switch "+(!sheetOff(n)?"on":"")} onClick={()=>toggleSheetActive(n)}>{sheetOff(n)?"OFF":"ON"}</button></div>)}</div>
-   <div className="sheet-ctl"><div className="control-row"><div><b>Pakai masa berlaku</b><small>{expAt?(expired?"Sudah habis sejak "+fmtDate(expAt)+". Pengguna umum tidak bisa membuka aplikasi.":"Berlaku sampai "+fmtDate(expAt)+" (sisa "+fmtLeft(expAt-nowTs)+")"):"OFF: aplikasi tanpa batas waktu"}</small></div><button type="button" className={"switch "+(expAt>0?"on":"")} onClick={()=>expAt>0?clearExpiry():setExpiry()}>{expAt>0?"ON":"OFF"}</button></div><div className="exp-row"><input type="number" inputMode="numeric" min="1" max="999" value={expN} onChange={e=>setExpN(e.target.value)} aria-label="Jumlah"/><select value={expU} onChange={e=>setExpU(e.target.value)} aria-label="Satuan"><option value="hari">Hari</option><option value="minggu">Minggu</option><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select>{expAt>0&&<button type="button" className="primary" onClick={setExpiry}>Atur ulang dari sekarang</button>}</div>{!expAt&&<small className="exp-hint">Pilih jumlah dan satuan, lalu nyalakan ON. Masa berlaku dihitung dari saat dinyalakan.</small>}</div>
+   <div className="sheet-ctl"><div className="control-row"><div><b>Pakai masa berlaku</b><small>{expAt?(expired?"Sudah habis sejak "+fmtDate(expAt)+". Pengguna umum tidak bisa membuka aplikasi.":"Berlaku sampai "+fmtDate(expAt)+" (sisa "+fmtLeft(expAt-nowTs)+")"):"OFF: aplikasi tanpa batas waktu"}</small></div><button type="button" className={"switch "+(expAt>0?"on":"")} onClick={()=>expAt>0?clearExpiry():setExpiry()}>{expAt>0?"ON":"OFF"}</button></div><div className="exp-row"><input type="number" inputMode="numeric" min="1" max="999" value={expN===null?(control.expiryN||1):expN} onChange={e=>setExpN(e.target.value)} aria-label="Jumlah"/><select value={expU===null?(control.expiryUnit||"bulan"):expU} onChange={e=>setExpU(e.target.value)} aria-label="Satuan"><option value="menit">Menit (uji coba)</option><option value="jam">Jam</option><option value="hari">Hari</option><option value="minggu">Minggu</option><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select>{expAt>0&&<button type="button" className="primary" onClick={setExpiry}>Atur ulang dari sekarang</button>}</div>{!expAt&&<small className="exp-hint">Pilih jumlah dan satuan, lalu nyalakan ON. Masa berlaku dihitung dari saat dinyalakan.</small>}</div>
    <div className="control-row app-switch-row"><div><b>Aktifkan aplikasi</b><small>{control.active===false?"Aplikasi ditutup untuk pengguna umum":"Aplikasi bisa diakses semua orang"}</small></div><button type="button" className={"switch "+(control.active!==false?"on":"")} onClick={()=>saveControl({active:control.active===false})}>{control.active===false?"OFF":"ON"}</button></div>
    {controlError&&<div className="error">{controlError}</div>}{!controlExists&&<button type="button" className="secondary" onClick={initializeControl}>Siapkan pengaturan awal</button>}<div className="modalbuttons"><button type="button" className="secondary" onClick={()=>setControlModal(false)}>Tutup</button></div></section></div>}
   {accountModal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setAccountModal(false)}}><section className="modal account-modal">
@@ -437,7 +486,7 @@ function App(){
    {imp.text.trim()&&<div className="sum">{parsed.ok.length} data siap diimpor (pratinjau 3 baris pertama){parsed.skip?" • "+parsed.skip+" dilewati (SO kosong atau sudah ada)":""}</div>}
    {parsed.ok.length>0&&<div className="tablewrap pv"><table><thead><tr><th>SO</th><th>QTY</th><th>LOT</th><th>STYLE</th><th>KET</th></tr></thead><tbody>{parsed.ok.slice(0,3).map(x=><tr key={x.so}><td>{x.so}</td><td>{x.qty}</td><td>{x.lot}</td><td>{x.style}</td><td>{x.ket}</td></tr>)}</tbody></table></div>}
    <div className="modalbuttons"><button type="button" className="secondary" onClick={()=>setImp(null)}>Batal</button><button type="button" className="primary" disabled={!parsed.ok.length||imp.busy} onClick={doImport}>Impor {parsed.ok.length||""} data</button></div></div></div>}
-  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>{!editing&&<div className="scan-box"><input ref={scanCam} type="file" accept="image/*" capture="environment" hidden onChange={onScanFile}/><input ref={scanGal} type="file" accept="image/*" hidden onChange={onScanFile}/><div className="scan-btns"><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanCam.current&&scanCam.current.click()}><Camera size={17}/> {scanBusy?"Membaca... "+scanPct+"%":"Scan label"}</button><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanGal.current&&scanGal.current.click()}><ImageIcon size={17}/> Dari galeri</button></div><small>SO dan STYLE terisi otomatis, QTY 0, LOT dan KET kosong, lalu langsung tersimpan.</small></div>}
+  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>{!editing&&<div className="scan-box"><input ref={scanCam} type="file" accept="image/*" capture="environment" hidden onChange={onScanFile}/><input ref={scanGal} type="file" accept="image/*" hidden onChange={onScanFile}/><div className="scan-btns"><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanCam.current&&scanCam.current.click()}><Camera size={17}/> {scanBusy?"Membaca... "+scanPct+"%":"Scan label"}</button><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanGal.current&&scanGal.current.click()}><ImageIcon size={17}/> Dari galeri</button><button type="button" className="secondary" disabled={scanBusy} onClick={startLive}><ScanLine size={17}/> Scan langsung</button></div><small>SO dan STYLE terisi otomatis, QTY 0, LOT dan KET kosong, lalu langsung tersimpan.</small></div>}
    <label>SO / Nomor barang<input autoFocus value={form.so} onChange={e=>setForm({...form,so:e.target.value})} placeholder="Contoh: 10270687"/></label>
    <div className="twocol"><label>QTY<input type="number" min="0" step="1" value={form.qty} onChange={e=>setForm({...form,qty:e.target.value})} placeholder="0"/></label><label>LOT<input value={form.lot} onChange={e=>setForm({...form,lot:e.target.value.toUpperCase()})} placeholder="Contoh: D01"/></label></div>
    <label>STYLE <span className="optional">(opsional)</span><input value={form.style} onChange={e=>setForm({...form,style:e.target.value})} placeholder="Contoh: AB1234"/></label>
