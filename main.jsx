@@ -168,7 +168,7 @@ function App(){
  const [sel,setSel]=useState(()=>{try{const v=JSON.parse(localStorage.getItem("sm-sel")||"[]");return Array.isArray(v)?v:[]}catch(e){return []}}),[undo,setUndo]=useState(null),timer=useRef(null);
  const [sheet,setSheet]=useState(1),[names,setNames]=useState({});
  useEffect(()=>onAuthStateChanged(auth,u=>{
-  if(!u){signInAnonymously(auth).catch(e=>{setAuthError("Tidak dapat membuka akses publik: "+e.message);setAuthLoading(false)});return}
+  if(!u){setUser(null);setProfile(null);setControlReady(false);setRows([]);setStatus("Menghubungkan...");signInAnonymously(auth).catch(e=>{setAuthError("Tidak dapat membuka akses publik: "+e.message);setAuthLoading(false)});return}
   setUser(u);
   if(u.isAnonymous){setProfile({uid:u.uid,role:"public",name:"Pengguna"});setAuthError("");setAuthLoading(false);return}
   setProfile(null);setAuthLoading(true);
@@ -182,7 +182,7 @@ function App(){
  const isAdmin=profile?.role==="admin";
  useEffect(()=>{
   if(!user)return;
-  return onSnapshot(doc(db,"appControl","main"),snap=>{setControl({...defaultControl,...(snap.exists()?snap.data():{})});setControlExists(snap.exists());setControlReady(true)},e=>{setControlReady(true);setStatus("Gagal membaca pengaturan: "+e.message)});
+  return onSnapshot(doc(db,"appControl","main"),snap=>{setControl({...defaultControl,...(snap.exists()?snap.data():{})});setControlExists(snap.exists());setControlReady(true);setStatus(v=>/^Gagal membaca/.test(v)?"Online • Data tersinkron":v)},e=>{setControlReady(true);setStatus("Gagal membaca pengaturan: "+e.message)});
  },[user]);
  useEffect(()=>{
   if(!user||!profile||!controlReady||(!control.active&&!isAdmin))return;
