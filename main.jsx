@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 import {createUserWithEmailAndPassword,onAuthStateChanged,signInAnonymously,signInWithEmailAndPassword,signOut} from "firebase/auth";
 import {addDoc,collection,deleteDoc,doc,getDoc,getDocs,onSnapshot,limit,orderBy,query,serverTimestamp,setDoc,updateDoc,writeBatch} from "firebase/firestore";
 import {accountAuth,auth,db} from "./firebase";
-import {Search,Plus,Download,Package,RefreshCw,Edit3,Trash2,X,Wifi,WifiOff,Upload,Minus,Boxes,Filter,Users,ShieldCheck,UserPlus,UserCog,Mic,MicOff,Hourglass} from "lucide-react";
+import {Search,Plus,Download,Package,RefreshCw,Edit3,Trash2,X,Wifi,WifiOff,Upload,Minus,Boxes,Filter,Users,ShieldCheck,UserPlus,UserCog,Mic,MicOff,Hourglass,Camera,Image as ImageIcon} from "lucide-react";
 import "./style.css";
 
 async function readXlsx(buf){
@@ -78,6 +78,27 @@ function orderRows(list,mode){
  const todo=r=>{const l=String(r.lot||"").trim();return /\bbaru\b/i.test(l)||l===""||l==="0"||(Number(String(r.qty).replace(/[^0-9.-]/g,""))||0)===0?0:1};
  return list.map((r,i)=>[r,i]).sort((a,b)=>todo(a[0])-todo(b[0])||(mode==="lot"?lotCmp(a[0].lot,b[0].lot):0)||a[1]-b[1]).map(x=>x[0])
 }
+function fixDig(x){return String(x).replace(/[Oo]/g,"0").replace(/[Il|]/g,"1")}
+function parseLabel(text){
+ const t=String(text||"").replace(/\r/g,"");
+ let so="",style="";
+ let m=t.match(/(?:LOT|OT)\s*[:.\-]?\s*([0-9OoIl|]{8,10})(?![0-9])/i);
+ if(m)so=fixDig(m[1]);
+ if(!so){m=t.match(/(?<![0-9])(10[0-9]{6,8})(?![0-9])/);if(m)so=m[1]}
+ m=t.match(/yle\W{0,3}([A-Za-z]{2})\s?([0-9OIl]{4})\s?[-\u2013\u2014_]\s?([0-9OIl]{3})/i)||t.match(/(?<![A-Za-z])([A-Za-z]{2})\s?([0-9OIl]{4})\s?[-\u2013\u2014_]\s?([0-9OIl]{3})(?![0-9])/);
+ if(m)style=(m[1]+fixDig(m[2])+"-"+fixDig(m[3])).toUpperCase();
+ return{so,style}
+}
+async function prepLabel(file){
+ const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
+ const target=2400,sc=Math.min(2.2,Math.max(1,target/bmp.width)),w=Math.round(bmp.width*sc),h=Math.round(bmp.height*sc);
+ const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(bmp,0,0,w,h);
+ const img=g.getImageData(0,0,w,h),d=img.data;let lo=255,hi=0;const gray=new Uint8Array(w*h);
+ for(let i=0,j=0;i<d.length;i+=4,j++){const v=Math.round(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);gray[j]=v;if(v<lo)lo=v;if(v>hi)hi=v}
+ const lo2=lo+(hi-lo)*0.02,hi2=hi-(hi-lo)*0.02,k=255/Math.max(1,hi2-lo2);
+ for(let i=0,j=0;i<d.length;i+=4,j++){let v=(gray[j]-lo2)*k;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
+ g.putImageData(img,0,0);return c
+}
 function parseImport(text,existing){
  const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim());
  const d=lines.some(l=>l.includes("\t"))?"\t":lines.some(l=>l.includes(";"))?";":",";
@@ -108,6 +129,7 @@ function App(){
  function toggleGroupMode(){const v=!grouped;setGrouped(v);try{localStorage.setItem("sm-group",v?"1":"0")}catch(e){}}
  const [sortMenu,setSortMenu]=useState(null);
  const [picked,setPicked]=useState(false);
+ const [scanBusy,setScanBusy]=useState(false),[scanPct,setScanPct]=useState(0),[scanInfo,setScanInfo]=useState(null),scanCam=useRef(null),scanGal=useRef(null),scanTimer=useRef(null);
  const [msgs,setMsgs]=useState([]),[msgOpen,setMsgOpen]=useState(false),[msgName,setMsgName]=useState(""),[msgText,setMsgText]=useState(""),[msgBusy,setMsgBusy]=useState(false),[msgErr,setMsgErr]=useState(""),[msgDone,setMsgDone]=useState(false);
  const [nowTs,setNowTs]=useState(Date.now()),[expN,setExpN]=useState(1),[expU,setExpU]=useState("bulan");
  useEffect(()=>{const t=setInterval(()=>setNowTs(Date.now()),30000);return()=>clearInterval(t)},[]);
@@ -283,6 +305,33 @@ function App(){
    setModal(false);
   }catch(e){setError("Gagal menyimpan: "+e.message)}
  }
+ async function onScanFile(e){
+  const file=e.target.files&&e.target.files[0];e.target.value="";if(!file)return;
+  setError("");setScanBusy(true);setScanPct(0);
+  try{
+   if(!navigator.onLine)throw new Error("Scan label butuh internet. Isi manual atau coba lagi saat online.");
+   const canvas=await prepLabel(file);
+   const {createWorker}=await import("tesseract.js");
+   const worker=await createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")setScanPct(p=>Math.max(p,Math.round(m.progress*50)))}});
+   let r1="",r2="";
+   try{
+    await worker.setParameters({tessedit_pageseg_mode:"6"});r1=(await worker.recognize(canvas)).data.text;
+    setScanPct(55);
+    await worker.setParameters({tessedit_pageseg_mode:"11"});r2=(await worker.recognize(canvas)).data.text;
+   }finally{await worker.terminate()}
+   const a1=parseLabel(r1),a2=parseLabel(r2);
+   const so=a1.so||a2.so,style=a1.style||a2.style;
+   if(!so){setForm(f=>({...f,style:style||f.style}));setError("Nomor SO di label tidak terbaca. Foto ulang lebih dekat dan terang, atau isi manual.");return}
+   const so2=so.trim();
+   const duplicate=sheetRows.find(r=>String(r.so).toLowerCase()===so2.toLowerCase());
+   if(duplicate){setForm({so:so2,qty:"0",lot:"",style:style||"",ket:""});setError("SO "+so2+" sudah ada di "+label(sheet)+". Data tidak disimpan ganda.");return}
+   if(!canAddStock){setError("Izin tambah data sedang OFF.");return}
+   const ref=doc(collection(db,"stockItems"));
+   await commit(setDoc(ref,{so:so2,qty:0,lot:"",style:style||"",ket:"",sheet,updatedAt:serverTimestamp(),updatedBy:user?.uid||"anon",createdAt:serverTimestamp()}));
+   setModal(false);clearTimeout(scanTimer.current);setScanInfo({id:ref.id,so:so2,style:style||""});scanTimer.current=setTimeout(()=>setScanInfo(null),15000);
+  }catch(err){setError("Scan gagal: "+err.message)}
+  finally{setScanBusy(false)}
+ }
  async function deleteRows(list){
   if(!canDeleteStock){alert("Izin hapus data sedang OFF. Hanya Admin yang bisa menghapus.");return}
   if(!list.length)return;
@@ -351,6 +400,7 @@ function App(){
    </>:<section className="panel picker"><h2>Pilih lembar</h2>{visibleSheets.length===0&&<div className="empty"><b>Belum ada lembar aktif</b><span>Hubungi Admin.</span></div>}<div className="pick-grid">{visibleSheets.map(n=>{return <button type="button" key={n} className={"pick-card"+(sheetOff(n)?" off":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("");setPicked(true)}}><b>{label(n)}{sheetOff(n)?" • off":""}</b><span className="go">›</span></button>})}</div></section>}
   {msgModalJsx}
   <footer>FINISH GOOD <span>•</span> {isAdmin?"Admin: kontrol aplikasi dan seluruh data":"Akses publik sesuai izin Admin"}{!isAdmin&&<> <span>•</span> <button type="button" className="foot-link" onClick={openMsg}>Pesan ke Admin</button></>}</footer>
+  {scanInfo&&<div className="toast"><span>Tersimpan: SO {scanInfo.so} • {scanInfo.style||"tanpa style"} • QTY 0</span><button onClick={()=>{const r=scanInfo;setScanInfo(null);openEdit({id:r.id,so:r.so,qty:0,lot:"",style:r.style,ket:""})}}>Edit QTY</button></div>}
   {undo&&<div className="toast"><span>{undo.length} data dihapus</span><button onClick={undoDelete}>Urungkan</button></div>}
   {adminLoginOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setAdminLoginOpen(false)}}><form className="modal" onSubmit={login}><div className="modalhead"><div><span className="eyebrow">AKSES KHUSUS</span><h2>Login Admin</h2></div><button type="button" className="close" onClick={()=>setAdminLoginOpen(false)}><X/></button></div><p className="hint">Pengguna umum tetap bisa langsung memakai aplikasi. Email dan password hanya diperlukan untuk membuka kontrol Admin.</p><label>Email Admin<input type="email" required value={loginEmail} onChange={e=>setLoginEmail(e.target.value)} placeholder="email admin"/></label><label>Password Admin<input type="password" required value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} placeholder="Password Admin"/></label>{authError&&<div className="error">{authError}</div>}<div className="modalbuttons"><button type="button" className="secondary" onClick={()=>setAdminLoginOpen(false)}>Batal</button><button className="primary" disabled={loginBusy}>{loginBusy?"Memeriksa...":"Masuk Admin"}</button></div></form></div>}
   {controlModal&&<div className="overlay control-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setControlModal(false)}}><section className="modal account-modal control-modal"><div className="modalhead"><div><span className="eyebrow">ADMINISTRATOR</span><h2>Kontrol Aplikasi</h2></div><button type="button" className="close" onClick={()=>setControlModal(false)}><X/></button></div><p className="hint">Atur izin pengguna umum. ON berarti semua orang boleh melakukan tindakan tersebut; OFF berarti hanya Admin.</p>
@@ -387,7 +437,7 @@ function App(){
    {imp.text.trim()&&<div className="sum">{parsed.ok.length} data siap diimpor (pratinjau 3 baris pertama){parsed.skip?" • "+parsed.skip+" dilewati (SO kosong atau sudah ada)":""}</div>}
    {parsed.ok.length>0&&<div className="tablewrap pv"><table><thead><tr><th>SO</th><th>QTY</th><th>LOT</th><th>STYLE</th><th>KET</th></tr></thead><tbody>{parsed.ok.slice(0,3).map(x=><tr key={x.so}><td>{x.so}</td><td>{x.qty}</td><td>{x.lot}</td><td>{x.style}</td><td>{x.ket}</td></tr>)}</tbody></table></div>}
    <div className="modalbuttons"><button type="button" className="secondary" onClick={()=>setImp(null)}>Batal</button><button type="button" className="primary" disabled={!parsed.ok.length||imp.busy} onClick={doImport}>Impor {parsed.ok.length||""} data</button></div></div></div>}
-  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>
+  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>{!editing&&<div className="scan-box"><input ref={scanCam} type="file" accept="image/*" capture="environment" hidden onChange={onScanFile}/><input ref={scanGal} type="file" accept="image/*" hidden onChange={onScanFile}/><div className="scan-btns"><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanCam.current&&scanCam.current.click()}><Camera size={17}/> {scanBusy?"Membaca... "+scanPct+"%":"Scan label"}</button><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanGal.current&&scanGal.current.click()}><ImageIcon size={17}/> Dari galeri</button></div><small>SO dan STYLE terisi otomatis, QTY 0, LOT dan KET kosong, lalu langsung tersimpan.</small></div>}
    <label>SO / Nomor barang<input autoFocus value={form.so} onChange={e=>setForm({...form,so:e.target.value})} placeholder="Contoh: 10270687"/></label>
    <div className="twocol"><label>QTY<input type="number" min="0" step="1" value={form.qty} onChange={e=>setForm({...form,qty:e.target.value})} placeholder="0"/></label><label>LOT<input value={form.lot} onChange={e=>setForm({...form,lot:e.target.value.toUpperCase()})} placeholder="Contoh: D01"/></label></div>
    <label>STYLE <span className="optional">(opsional)</span><input value={form.style} onChange={e=>setForm({...form,style:e.target.value})} placeholder="Contoh: AB1234"/></label>
