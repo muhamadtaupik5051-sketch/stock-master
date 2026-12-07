@@ -88,6 +88,10 @@ function canonStyle(raw){
  const m=x.match(/^([A-Z]{2})([0-9OIL|SBZ]{4})-?([0-9OIL|SBZ]{3})$/);
  return m?m[1]+digFix(m[2])+"-"+digFix(m[3]):""
 }
+function beep(ok){
+ try{if(navigator.vibrate)navigator.vibrate(ok?120:[80,60,80])}catch(e){}
+ try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const a=new C(),o=a.createOscillator(),g=a.createGain();o.frequency.value=ok?880:300;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12);setTimeout(()=>{a.close().catch(()=>{})},400)}catch(e){}
+}
 let ocrW=null,ocrIdle=null,ocrProg=null;
 function getOcr(){
  clearTimeout(ocrIdle);
@@ -132,7 +136,7 @@ function prepCanvas(src,sw,sh){
 }
 function prepCrop(v,box){
  const vw=v.videoWidth,vh=v.videoHeight,r=box.getBoundingClientRect(),cw=r.width||1,ch=r.height||1,sc=Math.max(cw/vw,ch/vh);
- const sx=(vw-cw/sc)/2+0.05*cw/sc,sy=(vh-ch/sc)/2+0.20*ch/sc,sw=0.90*cw/sc,sh=0.48*ch/sc;
+ const sx=(vw-cw/sc)/2+0.05*cw/sc,sy=(vh-ch/sc)/2+0.28*ch/sc,sw=0.90*cw/sc,sh=0.28*ch/sc;
  const tw=Math.min(1200,Math.max(700,Math.round(sw*1.5))),th=Math.max(1,Math.round(tw*sh/sw));
  const c=document.createElement("canvas");c.width=tw;c.height=th;c.getContext("2d",{willReadFrequently:true}).drawImage(v,sx,sy,sw,sh,0,0,tw,th);
  return enhance(c)
@@ -171,7 +175,7 @@ function App(){
  function toggleGroupMode(){const v=!grouped;setGrouped(v);try{localStorage.setItem("sm-group",v?"1":"0")}catch(e){}}
  const [sortMenu,setSortMenu]=useState(null);
  const [picked,setPicked]=useState(false);
- const [liveOpen,setLiveOpen]=useState(false),[liveMsg,setLiveMsg]=useState(""),liveVideo=useRef(null),liveBox=useRef(null);
+ const [liveOpen,setLiveOpen]=useState(false),[liveMsg,setLiveMsg]=useState(""),liveVideo=useRef(null),liveBox=useRef(null),liveTrack=useRef(null),[torchOk,setTorchOk]=useState(false),[torchOn,setTorchOn]=useState(false),[liveSaved,setLiveSaved]=useState(0);
  const [scanBusy,setScanBusy]=useState(false),[scanPct,setScanPct]=useState(0),[scanInfo,setScanInfo]=useState(null),scanCam=useRef(null),scanGal=useRef(null),scanTimer=useRef(null);
  const [msgs,setMsgs]=useState([]),[msgOpen,setMsgOpen]=useState(false),[msgName,setMsgName]=useState(""),[msgText,setMsgText]=useState(""),[msgBusy,setMsgBusy]=useState(false),[msgErr,setMsgErr]=useState(""),[msgDone,setMsgDone]=useState(false);
  const [nowTs,setNowTs]=useState(Date.now()),[expN,setExpN]=useState(null),[expU,setExpU]=useState(null);
@@ -365,6 +369,7 @@ function App(){
  function startLive(){setError("");if(!navigator.onLine){setError("Scan langsung butuh internet. Gunakan tambah manual atau coba lagi saat online.");return}if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){setError("Kamera langsung tidak didukung di browser ini. Pakai Scan label (foto).");return}setLiveMsg("Membuka kamera...");setLiveOpen(true)}
  useEffect(()=>{
   if(!liveOpen)return;
+  setTorchOk(false);setTorchOn(false);setLiveSaved(0);liveTrack.current=null;
   let stop=false,stream=null;
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const wp=getOcr();wp.catch(()=>{});
@@ -373,30 +378,35 @@ function App(){
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
     if(stop){stream.getTracks().forEach(t=>t.stop());return}
     const v=liveVideo.current;if(!v)return;v.srcObject=stream;await v.play().catch(()=>{});
+    try{const tr=stream.getVideoTracks()[0];liveTrack.current=tr;setTorchOk(!!(tr&&tr.getCapabilities&&tr.getCapabilities().torch))}catch(e){}
     setLiveMsg("Menyiapkan pembaca teks...");
     const worker=await wp;
     if(stop)return;
     await worker.setParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-:. "});
     setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning");
-    let last=null,soCount=0,soKey="",frameN=0;const t0=Date.now();
+    let last=null,soCount=0,soKey="",frameN=0,t0=Date.now(),savedN=0,ignoreSo="";
     while(!stop){
      if(v.readyState<2||!v.videoWidth){await sleep(200);continue}
      const canvas=liveBox.current?prepCrop(v,liveBox.current):prepCanvas(v,v.videoWidth,v.videoHeight);
      await worker.setParameters({tessedit_pageseg_mode:(frameN++%2)?"11":"6"});
      const r=parseLabel((await worker.recognize(canvas)).data.text);
      if(stop)break;
+     if(r.so&&r.so===ignoreSo){setLiveMsg("Sudah diproses: "+ignoreSo+". Arahkan ke label berikutnya");last=null;soKey="";soCount=0;await sleep(150);continue}
      if(r.so){
       if(soKey===r.so)soCount++;else{soKey=r.so;soCount=1}
       setLiveMsg("Terbaca: "+r.so+" \u2022 "+(r.style||"STYLE belum terbaca")+" ... tahan");
       const confirmed=(r.soStrict&&r.styleOk)||(last&&last.so===r.so&&r.styleOk&&last.styleOk&&last.style===r.style);
       const giveUp=soCount>=6&&Date.now()-t0>15000;
       if(confirmed||giveUp){
-       stop=true;const style=confirmed?r.style:"";
-       try{await finishRef.current(r.so,style)}catch(err){setError("Scan gagal: "+err.message)}
-       setLiveOpen(false);break
+       const style=confirmed?r.style:"";let ok=false;
+       try{ok=await finishRef.current(r.so,style)}catch(err){setError("Scan gagal: "+err.message)}
+       if(stop)break;
+       if(ok){savedN++;setLiveSaved(savedN);beep(true);ignoreSo=r.so;last=null;soKey="";soCount=0;t0=Date.now();setLiveMsg("Tersimpan: "+r.so+" \u2713 Arahkan ke label berikutnya");await sleep(900);continue}
+       if(savedN===0){stop=true;setLiveOpen(false);break}
+       beep(false);ignoreSo=r.so;last=null;soKey="";soCount=0;t0=Date.now();setLiveMsg("Tidak disimpan: "+r.so+" (sudah ada / STYLE tidak terbaca). Lanjut label lain");await sleep(1400);continue
       }
       last=r
-     }else{last=null;soKey="";soCount=0;setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning")}
+     }else{last=null;soKey="";soCount=0;ignoreSo="";setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning")}
      await sleep(40)
     }
    }catch(err){
@@ -427,7 +437,7 @@ function App(){
     }
    }finally{ocrProg=null;releaseOcr()}
    const so=all.map(a=>a.so).find(Boolean)||"",good=all.find(a=>a.styleOk),style=good?good.style:(all.map(a=>a.style).find(Boolean)||"");
-   await finishScan(so,style);
+   if(await finishScan(so,style))beep(true);
   }catch(err){setError("Scan gagal: "+err.message)}
   finally{setScanBusy(false)}
  }
@@ -497,7 +507,7 @@ function App(){
    <div className="foot"><span><RefreshCw size={14}/> Sinkronisasi otomatis aktif</span><span>{filtered.length} dari {sheetRows.length} data</span></div>
   </section>
    </>:<section className="panel picker"><h2>Pilih lembar</h2>{visibleSheets.length===0&&<div className="empty"><b>Belum ada lembar aktif</b><span>Hubungi Admin.</span></div>}<div className="pick-grid">{visibleSheets.map(n=>{return <button type="button" key={n} className={"pick-card"+(sheetOff(n)?" off":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("");setPicked(true)}}><b>{label(n)}{sheetOff(n)?" • off":""}</b><span className="go">›</span></button>})}</div></section>}
-  {liveOpen&&<div className="live-ov" ref={liveBox}><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>Scan langsung</b><span>{liveMsg}</span><button type="button" onClick={()=>setLiveOpen(false)}>Tutup</button></div></div>}
+  {liveOpen&&<div className="live-ov" ref={liveBox}><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>Scan langsung{liveSaved>0?" \u2022 "+liveSaved+" tersimpan":""}</b><span>{liveMsg}</span><div className="live-btns">{torchOk&&<button type="button" onClick={()=>{const on=!torchOn;setTorchOn(on);try{liveTrack.current.applyConstraints({advanced:[{torch:on}]}).catch(()=>{})}catch(e){}}}>{torchOn?"Senter mati":"Senter"}</button>}<button type="button" onClick={()=>setLiveOpen(false)}>{liveSaved>0?"Selesai":"Tutup"}</button></div></div></div>}
   {msgModalJsx}
   <footer>FINISH GOOD <span>•</span> {isAdmin?"Admin: kontrol aplikasi dan seluruh data":"Akses publik sesuai izin Admin"}{!isAdmin&&<> <span>•</span> <button type="button" className="foot-link" onClick={openMsg}>Pesan ke Admin</button></>}</footer>
   {scanInfo&&<div className="toast"><span>Tersimpan: SO {scanInfo.so} • {scanInfo.style||"tanpa style"} • QTY 0</span><button onClick={()=>{const r=scanInfo;setScanInfo(null);openEdit({id:r.id,so:r.so,qty:0,lot:"",style:r.style,ket:""})}}>Edit QTY</button></div>}
@@ -537,7 +547,7 @@ function App(){
    {imp.text.trim()&&<div className="sum">{parsed.ok.length} data siap diimpor (pratinjau 3 baris pertama){parsed.skip?" • "+parsed.skip+" dilewati (SO kosong atau sudah ada)":""}</div>}
    {parsed.ok.length>0&&<div className="tablewrap pv"><table><thead><tr><th>SO</th><th>QTY</th><th>LOT</th><th>STYLE</th><th>KET</th></tr></thead><tbody>{parsed.ok.slice(0,3).map(x=><tr key={x.so}><td>{x.so}</td><td>{x.qty}</td><td>{x.lot}</td><td>{x.style}</td><td>{x.ket}</td></tr>)}</tbody></table></div>}
    <div className="modalbuttons"><button type="button" className="secondary" onClick={()=>setImp(null)}>Batal</button><button type="button" className="primary" disabled={!parsed.ok.length||imp.busy} onClick={doImport}>Impor {parsed.ok.length||""} data</button></div></div></div>}
-  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>{!editing&&<div className="scan-box"><input ref={scanCam} type="file" accept="image/*" capture="environment" hidden onChange={onScanFile}/><input ref={scanGal} type="file" accept="image/*" hidden onChange={onScanFile}/><div className="scan-btns"><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanCam.current&&scanCam.current.click()}><Camera size={17}/> {scanBusy?"Membaca... "+scanPct+"%":"Scan label"}</button><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanGal.current&&scanGal.current.click()}><ImageIcon size={17}/> Dari galeri</button><button type="button" className="secondary" disabled={scanBusy} onClick={startLive}><ScanLine size={17}/> Scan langsung</button></div><small>SO dan STYLE terisi otomatis, QTY 0, LOT dan KET kosong, lalu langsung tersimpan.</small></div>}
+  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modalhead"><div><span className="eyebrow">{editing?"Perbarui":"Input"} data</span><h2>{editing?"Edit barang":"Tambah barang"}</h2></div><button type="button" className="close" onClick={()=>setModal(false)}><X/></button></div>{!editing&&<div className="scan-box"><input ref={scanCam} type="file" accept="image/*" capture="environment" hidden onChange={onScanFile}/><div className="scan-btns"><button type="button" className="secondary" disabled={scanBusy} onClick={()=>scanCam.current&&scanCam.current.click()}><Camera size={17}/> {scanBusy?"Membaca... "+scanPct+"%":"Scan label"}</button><button type="button" className="secondary" disabled={scanBusy} onClick={startLive}><ScanLine size={17}/> Scan langsung</button></div><small>SO dan STYLE terisi otomatis, QTY 0, LOT dan KET kosong, lalu langsung tersimpan.</small></div>}
    <label>SO / Nomor barang<input autoFocus value={form.so} onChange={e=>setForm({...form,so:e.target.value})} placeholder="Contoh: 10270687"/></label>
    <div className="twocol"><label>QTY<input type="number" min="0" step="1" value={form.qty} onChange={e=>setForm({...form,qty:e.target.value})} placeholder="0"/></label><label>LOT<input value={form.lot} onChange={e=>setForm({...form,lot:e.target.value.toUpperCase()})} placeholder="Contoh: D01"/></label></div>
    <label>STYLE <span className="optional">(opsional)</span><input value={form.style} onChange={e=>setForm({...form,style:e.target.value})} placeholder="Contoh: AB1234"/></label>
