@@ -82,15 +82,33 @@ const LOGIN_DOMAIN="@finishgood.app";
 const toLoginEmail=v=>{v=String(v||"").trim();return v.includes("@")?v:v.toLowerCase().replace(/[^a-z0-9._-]/g,"")+LOGIN_DOMAIN};
 const showLogin=e=>String(e||"").endsWith(LOGIN_DOMAIN)?String(e).slice(0,-LOGIN_DOMAIN.length):String(e||"");
 function fixDig(x){return String(x).replace(/[Oo]/g,"0").replace(/[Il|]/g,"1")}
+function digFix(x){return String(x).replace(/[Oo]/g,"0").replace(/[Il|]/g,"1").replace(/S/g,"5").replace(/B/g,"8").replace(/Z/g,"2")}
+function canonStyle(raw){
+ const x=String(raw||"").toUpperCase().replace(/[\u2013\u2014_.]/g,"-").replace(/\s+/g,"");
+ const m=x.match(/^([A-Z]{2})([0-9OIL|SBZ]{4})-?([0-9OIL|SBZ]{3})$/);
+ return m?m[1]+digFix(m[2])+"-"+digFix(m[3]):""
+}
 function parseLabel(text){
  const t=String(text||"").replace(/\r/g,"");
- let so="",style="";
+ let so="",style="",styleOk=false;
  let m=t.match(/(?:LOT|OT)\s*[:.\-]?\s*([0-9OoIl|]{8,10})(?![0-9])/i);
  if(m)so=fixDig(m[1]);
  if(!so){m=t.match(/(?<![0-9])(10[0-9]{6,8})(?![0-9])/);if(m)so=m[1]}
- m=t.match(/yle\W{0,3}([A-Za-z]{2})\s?([0-9OIl]{4})\s?[-\u2013\u2014_]\s?([0-9OIl]{3})/i)||t.match(/(?<![A-Za-z])([A-Za-z]{2})\s?([0-9OIl]{4})\s?[-\u2013\u2014_]\s?([0-9OIl]{3})(?![0-9])/);
- if(m)style=(m[1]+fixDig(m[2])+"-"+fixDig(m[3])).toUpperCase();
- return{so,style}
+ let loose="";
+ m=t.match(/(?:style|tyle|yle|vle|ile)\s*[:.\-]?\s*([^\n]{4,40})/i);
+ if(m){const cand=m[1].split(/\s+(?:AFS|Cat|Ship|PO|Qty|Doc|Size|Season)\b/i)[0];const c=canonStyle(cand);if(c){style=c;styleOk=true}else{const z=cand.toUpperCase().replace(/\s+/g,"").replace(/[^A-Z0-9-]/g,"");if(z.length>=6&&z.length<=14&&/[A-Z]/.test(z)&&/[0-9]/.test(z))loose=z}}
+ if(!styleOk){m=t.match(/(?<![A-Za-z0-9])([A-Za-z]{2})\s?([0-9OIlSB]{4})\s?[-\u2013\u2014_.\s]?\s?([0-9OIlSB]{3})(?![0-9])/);if(m){const c=canonStyle(m[1]+m[2]+"-"+m[3]);if(c){style=c;styleOk=true}}}
+ if(!styleOk&&loose)style=loose;
+ return{so,style,styleOk}
+}
+function binarize(src){
+ const w=src.width,h=src.height,g=src.getContext("2d",{willReadFrequently:true}),img=g.getImageData(0,0,w,h),d=img.data,hist=new Array(256).fill(0);
+ for(let i=0;i<d.length;i+=4)hist[d[i]]++;
+ const total=w*h;let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];
+ let sB=0,wB=0,max=0,th=128;
+ for(let i=0;i<256;i++){wB+=hist[i];if(!wB)continue;const wF=total-wB;if(!wF)break;sB+=i*hist[i];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>max){max=v;th=i}}
+ for(let i=0;i<d.length;i+=4){const v=d[i]>th?255:0;d[i]=d[i+1]=d[i+2]=v}
+ const c=document.createElement("canvas");c.width=w;c.height=h;const cg=c.getContext("2d");cg.putImageData(img,0,0);return c
 }
 function prepCanvas(src,sw,sh){
  const target=2400,sc=Math.min(2.2,Math.max(1,target/sw)),w=Math.round(sw*sc),h=Math.round(sh*sc);
@@ -319,6 +337,7 @@ function App(){
   const duplicate=sheetRows.find(r=>String(r.so).toLowerCase()===so2.toLowerCase());
   if(duplicate){setForm({so:so2,qty:"0",lot:"",style:style||"",ket:""});setError("SO "+so2+" sudah ada di "+label(sheet)+". Data tidak disimpan ganda.");return false}
   if(!canAddStock){setError("Izin tambah data sedang OFF.");return false}
+  if(!style){setForm({so:so2,qty:"0",lot:"",style:"",ket:""});setError("STYLE di label tidak terbaca, jadi belum disimpan. SO dan QTY 0 sudah terisi: ketik STYLE lalu tekan Simpan, atau scan ulang lebih dekat dan terang.");return false}
   const ref=doc(collection(db,"stockItems"));
   await commit(setDoc(ref,{so:so2,qty:0,lot:"",style:style||"",ket:"",sheet,updatedAt:serverTimestamp(),updatedBy:user?.uid||"anon",createdAt:serverTimestamp()}));
   setModal(false);clearTimeout(scanTimer.current);setScanInfo({id:ref.id,so:so2,style:style||""});scanTimer.current=setTimeout(()=>setScanInfo(null),15000);
@@ -341,21 +360,25 @@ function App(){
     if(stop){await worker.terminate();worker=null;return}
     await worker.setParameters({tessedit_pageseg_mode:"6"});
     setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik");
-    let last=null;
+    let last=null,soCount=0,soKey="",frameN=0;const t0=Date.now();
     while(!stop){
      if(v.readyState<2||!v.videoWidth){await sleep(200);continue}
      const canvas=prepCanvas(v,v.videoWidth,v.videoHeight);
+     await worker.setParameters({tessedit_pageseg_mode:(frameN++%2)?"11":"6"});
      const r=parseLabel((await worker.recognize(canvas)).data.text);
      if(stop)break;
      if(r.so){
-      setLiveMsg("Terbaca: "+r.so+" • "+(r.style||"style belum terbaca")+" ... tahan");
-      if(last&&last.so===r.so&&(last.style===r.style||!last.style||!r.style)){
-       stop=true;const style=r.style||last.style;
+      if(soKey===r.so)soCount++;else{soKey=r.so;soCount=1}
+      setLiveMsg("Terbaca: "+r.so+" \u2022 "+(r.style||"STYLE belum terbaca")+" ... tahan");
+      const confirmed=last&&last.so===r.so&&r.styleOk&&last.styleOk&&last.style===r.style;
+      const giveUp=soCount>=6&&Date.now()-t0>15000;
+      if(confirmed||giveUp){
+       stop=true;const style=confirmed?r.style:"";
        try{await finishRef.current(r.so,style)}catch(err){setError("Scan gagal: "+err.message)}
        setLiveOpen(false);break
       }
       last=r
-     }else{last=null;setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik")}
+     }else{last=null;soKey="";soCount=0;setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik")}
      await sleep(250)
     }
    }catch(err){
@@ -372,14 +395,18 @@ function App(){
    const canvas=await prepLabel(file);
    const {createWorker}=await import("tesseract.js");
    const worker=await createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")setScanPct(p=>Math.max(p,Math.round(m.progress*50)))}});
-   let r1="",r2="";
+   const all=[];
    try{
-    await worker.setParameters({tessedit_pageseg_mode:"6"});r1=(await worker.recognize(canvas)).data.text;
+    await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
     setScanPct(55);
-    await worker.setParameters({tessedit_pageseg_mode:"11"});r2=(await worker.recognize(canvas)).data.text;
+    await worker.setParameters({tessedit_pageseg_mode:"11"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
+    if(!all.some(a=>a.styleOk)){
+     setScanPct(80);
+     await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(binarize(canvas))).data.text));
+    }
    }finally{await worker.terminate()}
-   const a1=parseLabel(r1),a2=parseLabel(r2);
-   await finishScan(a1.so||a2.so,a1.style||a2.style);
+   const so=all.map(a=>a.so).find(Boolean)||"",good=all.find(a=>a.styleOk),style=good?good.style:(all.map(a=>a.style).find(Boolean)||"");
+   await finishScan(so,style);
   }catch(err){setError("Scan gagal: "+err.message)}
   finally{setScanBusy(false)}
  }
