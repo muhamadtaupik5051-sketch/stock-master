@@ -83,10 +83,11 @@ const toLoginEmail=v=>{v=String(v||"").trim();return v.includes("@")?v:v.toLower
 const showLogin=e=>String(e||"").endsWith(LOGIN_DOMAIN)?String(e).slice(0,-LOGIN_DOMAIN.length):String(e||"");
 function fixDig(x){return String(x).replace(/[Oo]/g,"0").replace(/[Il|]/g,"1")}
 function digFix(x){return String(x).replace(/[Oo]/g,"0").replace(/[Il|]/g,"1").replace(/S/g,"5").replace(/B/g,"8").replace(/Z/g,"2")}
+function letFix(x){return String(x).replace(/0/g,"O").replace(/1/g,"I").replace(/5/g,"S").replace(/8/g,"B").replace(/2/g,"Z")}
 function canonStyle(raw){
  const x=String(raw||"").toUpperCase().replace(/[\u2013\u2014_.]/g,"-").replace(/\s+/g,"");
- const m=x.match(/^([A-Z]{2})([0-9OIL|SBZ]{4})-?([0-9OIL|SBZ]{3})$/);
- return m?m[1]+digFix(m[2])+"-"+digFix(m[3]):""
+ const m=x.match(/^([A-Z0-9]{2})([0-9OIL|SBZ]{4})-?([0-9OIL|SBZ]{3})$/);
+ return m&&/[A-Z]/.test(m[1])?letFix(m[1])+digFix(m[2])+"-"+digFix(m[3]):""
 }
 function beep(ok){
  try{if(navigator.vibrate)navigator.vibrate(ok?120:[80,60,80])}catch(e){}
@@ -108,7 +109,7 @@ function parseLabel(text){
  let loose="";
  m=t.match(/(?:style|tyle|yle|vle|ile)\s*[:.\-]?\s*([^\n]{4,40})/i);
  if(m){const cand=m[1].split(/\s+(?:AFS|Cat|Ship|PO|Qty|Doc|Size|Season)\b/i)[0];const c=canonStyle(cand);if(c){style=c;styleOk=true}else{const z=cand.toUpperCase().replace(/\s+/g,"").replace(/[^A-Z0-9-]/g,"");if(z.length>=6&&z.length<=14&&/[A-Z]/.test(z)&&/[0-9]/.test(z))loose=z}}
- if(!styleOk){m=t.match(/(?<![A-Za-z0-9])([A-Za-z]{2})\s?([0-9OIlSB]{4})\s?[-\u2013\u2014_.\s]?\s?([0-9OIlSB]{3})(?![0-9])/);if(m){const c=canonStyle(m[1]+m[2]+"-"+m[3]);if(c){style=c;styleOk=true}}}
+ if(!styleOk){m=t.match(/(?<![A-Za-z0-9])([A-Za-z0-9]{2})\s?([0-9OIlSB]{4})\s?[-\u2013\u2014_.\s]?\s?([0-9OIlSB]{3})(?![0-9])/);if(m){const c=canonStyle(m[1]+m[2]+"-"+m[3]);if(c){style=c;styleOk=true}}}
  if(!styleOk&&loose)style=loose;
  return{so,style,styleOk,soStrict}
 }
@@ -127,7 +128,25 @@ function enhance(c){
  for(let i=0,j=0;i<d.length;i+=4,j++){const v=Math.round(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);gray[j]=v;if(v<lo)lo=v;if(v>hi)hi=v}
  const lo2=lo+(hi-lo)*0.02,hi2=hi-(hi-lo)*0.02,k=255/Math.max(1,hi2-lo2);
  for(let i=0,j=0;i<d.length;i+=4,j++){let v=(gray[j]-lo2)*k;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
- g.putImageData(img,0,0);return c
+ g.putImageData(img,0,0);
+ try{const ang=skewAngle(c);return Math.abs(ang)>=1?rotateCanvas(c,ang):c}catch(e){return c}
+}
+function skewAngle(c){
+ const w=c.width,h=c.height,sw=400,sh=Math.max(8,Math.round(h*sw/w)),t=document.createElement("canvas");t.width=sw;t.height=sh;
+ const g=t.getContext("2d",{willReadFrequently:true});g.drawImage(c,0,0,sw,sh);
+ const d=g.getImageData(0,0,sw,sh).data,xs=[],ys=[];
+ for(let y=0;y<sh;y++)for(let x=0;x<sw;x++)if(d[(y*sw+x)*4]<140){xs.push(x-sw/2);ys.push(y-sh/2)}
+ if(xs.length<200)return 0;
+ const n=xs.length,off=sh+sw,prof=new Float32Array(2*(sh+sw));let best=0,bs=-1;
+ for(let a=-15;a<=15.01;a+=0.5){const r=a*Math.PI/180,co=Math.cos(r),si=Math.sin(r);prof.fill(0);
+  for(let i=0;i<n;i++)prof[Math.round(ys[i]*co+xs[i]*si)+off]++;
+  let sc=0;for(let k=1;k<prof.length;k++){const df=prof[k]-prof[k-1];sc+=df*df}
+  if(sc>bs){bs=sc;best=a}}
+ return best
+}
+function rotateCanvas(c,deg){
+ const r=deg*Math.PI/180,co=Math.abs(Math.cos(r)),si=Math.abs(Math.sin(r)),w=c.width,h=c.height,nw=Math.ceil(w*co+h*si),nh=Math.ceil(w*si+h*co),o=document.createElement("canvas");
+ o.width=nw;o.height=nh;const g=o.getContext("2d",{willReadFrequently:true});g.fillStyle="#fff";g.fillRect(0,0,nw,nh);g.translate(nw/2,nh/2);g.rotate(r);g.drawImage(c,-w/2,-h/2);return o
 }
 function prepCanvas(src,sw,sh){
  const target=2400,sc=Math.min(2.2,Math.max(1,target/sw)),w=Math.round(sw*sc),h=Math.round(sh*sc);
@@ -430,18 +449,22 @@ const sameSo=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCas
  },[liveOpen]);
 async function takeShot(){
   const v=liveVideo.current;if(!v||!v.videoWidth||!liveBox.current||shotBusy)return;
-  setShotBusy(true);setLiveMsg("Membaca label...");
+  setShotBusy(true);setLiveMsg("Membaca label...");setScanBusy(true);setScanPct(0);
+  let canvas;try{canvas=prepCrop(v,liveBox.current,1800)}catch(err){setShotBusy(false);setScanBusy(false);setError("Scan gagal: "+err.message);setLiveOpen(false);return}
+  setLiveOpen(false);
   try{
-   const canvas=prepCrop(v,liveBox.current,1800),worker=await getOcr(),all=[];
+   const wk=getOcr(),all=[];wk.catch(()=>{});const worker=await wk;
+   ocrProg=m=>{if(m.status==="recognizing text")setScanPct(p=>Math.max(p,Math.round(m.progress*50)))};
    await worker.setParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-:. "});all.push(parseLabel((await worker.recognize(canvas)).data.text));
+   setScanPct(55);
    if(!(all[0].soStrict&&all[0].styleOk)){
     await worker.setParameters({tessedit_pageseg_mode:"11"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
     if(!all.some(a=>a.styleOk)){await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(binarize(canvas))).data.text))}
    }
    const so=all.map(a=>a.so).find(Boolean)||"",good=all.find(a=>a.styleOk),style=good?good.style:(all.map(a=>a.style).find(Boolean)||"");
-   const ok=await finishScan(so,style);beep(!!ok);setLiveOpen(false)
-  }catch(err){setError("Scan gagal: "+err.message);setLiveOpen(false)}
-  setShotBusy(false)
+   const ok=await finishScan(so,style);beep(!!ok)
+  }catch(err){setError("Scan gagal: "+err.message)}
+  finally{ocrProg=null;releaseOcr();setShotBusy(false);setScanBusy(false)}
  }
  async function onScanFile(e){
   const file=e.target.files&&e.target.files[0];e.target.value="";if(!file)return;
