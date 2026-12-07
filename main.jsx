@@ -88,18 +88,25 @@ function canonStyle(raw){
  const m=x.match(/^([A-Z]{2})([0-9OIL|SBZ]{4})-?([0-9OIL|SBZ]{3})$/);
  return m?m[1]+digFix(m[2])+"-"+digFix(m[3]):""
 }
+let ocrW=null,ocrIdle=null,ocrProg=null;
+function getOcr(){
+ clearTimeout(ocrIdle);
+ if(!ocrW)ocrW=import("tesseract.js").then(({createWorker})=>createWorker("eng",1,{logger:m=>{if(ocrProg)ocrProg(m)}})).catch(e=>{ocrW=null;throw e});
+ return ocrW
+}
+function releaseOcr(){clearTimeout(ocrIdle);ocrIdle=setTimeout(()=>{const p=ocrW;ocrW=null;if(p)p.then(w=>w.terminate()).catch(()=>{})},120000)}
 function parseLabel(text){
  const t=String(text||"").replace(/\r/g,"");
- let so="",style="",styleOk=false;
+ let so="",style="",styleOk=false,soStrict=false;
  let m=t.match(/(?:LOT|OT)\s*[:.\-]?\s*([0-9OoIl|]{8,10})(?![0-9])/i);
- if(m)so=fixDig(m[1]);
+ if(m){so=fixDig(m[1]);soStrict=true}
  if(!so){m=t.match(/(?<![0-9])(10[0-9]{6,8})(?![0-9])/);if(m)so=m[1]}
  let loose="";
  m=t.match(/(?:style|tyle|yle|vle|ile)\s*[:.\-]?\s*([^\n]{4,40})/i);
  if(m){const cand=m[1].split(/\s+(?:AFS|Cat|Ship|PO|Qty|Doc|Size|Season)\b/i)[0];const c=canonStyle(cand);if(c){style=c;styleOk=true}else{const z=cand.toUpperCase().replace(/\s+/g,"").replace(/[^A-Z0-9-]/g,"");if(z.length>=6&&z.length<=14&&/[A-Z]/.test(z)&&/[0-9]/.test(z))loose=z}}
  if(!styleOk){m=t.match(/(?<![A-Za-z0-9])([A-Za-z]{2})\s?([0-9OIlSB]{4})\s?[-\u2013\u2014_.\s]?\s?([0-9OIlSB]{3})(?![0-9])/);if(m){const c=canonStyle(m[1]+m[2]+"-"+m[3]);if(c){style=c;styleOk=true}}}
  if(!styleOk&&loose)style=loose;
- return{so,style,styleOk}
+ return{so,style,styleOk,soStrict}
 }
 function binarize(src){
  const w=src.width,h=src.height,g=src.getContext("2d",{willReadFrequently:true}),img=g.getImageData(0,0,w,h),d=img.data,hist=new Array(256).fill(0);
@@ -110,14 +117,25 @@ function binarize(src){
  for(let i=0;i<d.length;i+=4){const v=d[i]>th?255:0;d[i]=d[i+1]=d[i+2]=v}
  const c=document.createElement("canvas");c.width=w;c.height=h;const cg=c.getContext("2d");cg.putImageData(img,0,0);return c
 }
-function prepCanvas(src,sw,sh){
- const target=2400,sc=Math.min(2.2,Math.max(1,target/sw)),w=Math.round(sw*sc),h=Math.round(sh*sc);
- const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(src,0,0,w,h);
+function enhance(c){
+ const w=c.width,h=c.height,g=c.getContext("2d",{willReadFrequently:true});
  const img=g.getImageData(0,0,w,h),d=img.data;let lo=255,hi=0;const gray=new Uint8Array(w*h);
  for(let i=0,j=0;i<d.length;i+=4,j++){const v=Math.round(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);gray[j]=v;if(v<lo)lo=v;if(v>hi)hi=v}
  const lo2=lo+(hi-lo)*0.02,hi2=hi-(hi-lo)*0.02,k=255/Math.max(1,hi2-lo2);
  for(let i=0,j=0;i<d.length;i+=4,j++){let v=(gray[j]-lo2)*k;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
  g.putImageData(img,0,0);return c
+}
+function prepCanvas(src,sw,sh){
+ const target=2400,sc=Math.min(2.2,Math.max(1,target/sw)),w=Math.round(sw*sc),h=Math.round(sh*sc);
+ const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d",{willReadFrequently:true}).drawImage(src,0,0,w,h);
+ return enhance(c)
+}
+function prepCrop(v,box){
+ const vw=v.videoWidth,vh=v.videoHeight,r=box.getBoundingClientRect(),cw=r.width||1,ch=r.height||1,sc=Math.max(cw/vw,ch/vh);
+ const sx=(vw-cw/sc)/2+0.05*cw/sc,sy=(vh-ch/sc)/2+0.20*ch/sc,sw=0.90*cw/sc,sh=0.48*ch/sc;
+ const tw=Math.min(1200,Math.max(700,Math.round(sw*1.5))),th=Math.max(1,Math.round(tw*sh/sw));
+ const c=document.createElement("canvas");c.width=tw;c.height=th;c.getContext("2d",{willReadFrequently:true}).drawImage(v,sx,sy,sw,sh,0,0,tw,th);
+ return enhance(c)
 }
 async function prepLabel(file){
  const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
@@ -153,7 +171,7 @@ function App(){
  function toggleGroupMode(){const v=!grouped;setGrouped(v);try{localStorage.setItem("sm-group",v?"1":"0")}catch(e){}}
  const [sortMenu,setSortMenu]=useState(null);
  const [picked,setPicked]=useState(false);
- const [liveOpen,setLiveOpen]=useState(false),[liveMsg,setLiveMsg]=useState(""),liveVideo=useRef(null);
+ const [liveOpen,setLiveOpen]=useState(false),[liveMsg,setLiveMsg]=useState(""),liveVideo=useRef(null),liveBox=useRef(null);
  const [scanBusy,setScanBusy]=useState(false),[scanPct,setScanPct]=useState(0),[scanInfo,setScanInfo]=useState(null),scanCam=useRef(null),scanGal=useRef(null),scanTimer=useRef(null);
  const [msgs,setMsgs]=useState([]),[msgOpen,setMsgOpen]=useState(false),[msgName,setMsgName]=useState(""),[msgText,setMsgText]=useState(""),[msgBusy,setMsgBusy]=useState(false),[msgErr,setMsgErr]=useState(""),[msgDone,setMsgDone]=useState(false);
  const [nowTs,setNowTs]=useState(Date.now()),[expN,setExpN]=useState(null),[expU,setExpU]=useState(null);
@@ -347,30 +365,30 @@ function App(){
  function startLive(){setError("");if(!navigator.onLine){setError("Scan langsung butuh internet. Gunakan tambah manual atau coba lagi saat online.");return}if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){setError("Kamera langsung tidak didukung di browser ini. Pakai Scan label (foto).");return}setLiveMsg("Membuka kamera...");setLiveOpen(true)}
  useEffect(()=>{
   if(!liveOpen)return;
-  let stop=false,stream=null,worker=null;
+  let stop=false,stream=null;
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const wp=getOcr();wp.catch(()=>{});
   (async()=>{
    try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
     if(stop){stream.getTracks().forEach(t=>t.stop());return}
     const v=liveVideo.current;if(!v)return;v.srcObject=stream;await v.play().catch(()=>{});
     setLiveMsg("Menyiapkan pembaca teks...");
-    const {createWorker}=await import("tesseract.js");
-    worker=await createWorker("eng",1,{});
-    if(stop){await worker.terminate();worker=null;return}
-    await worker.setParameters({tessedit_pageseg_mode:"6"});
-    setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik");
+    const worker=await wp;
+    if(stop)return;
+    await worker.setParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-:. "});
+    setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning");
     let last=null,soCount=0,soKey="",frameN=0;const t0=Date.now();
     while(!stop){
      if(v.readyState<2||!v.videoWidth){await sleep(200);continue}
-     const canvas=prepCanvas(v,v.videoWidth,v.videoHeight);
+     const canvas=liveBox.current?prepCrop(v,liveBox.current):prepCanvas(v,v.videoWidth,v.videoHeight);
      await worker.setParameters({tessedit_pageseg_mode:(frameN++%2)?"11":"6"});
      const r=parseLabel((await worker.recognize(canvas)).data.text);
      if(stop)break;
      if(r.so){
       if(soKey===r.so)soCount++;else{soKey=r.so;soCount=1}
       setLiveMsg("Terbaca: "+r.so+" \u2022 "+(r.style||"STYLE belum terbaca")+" ... tahan");
-      const confirmed=last&&last.so===r.so&&r.styleOk&&last.styleOk&&last.style===r.style;
+      const confirmed=(r.soStrict&&r.styleOk)||(last&&last.so===r.so&&r.styleOk&&last.styleOk&&last.style===r.style);
       const giveUp=soCount>=6&&Date.now()-t0>15000;
       if(confirmed||giveUp){
        stop=true;const style=confirmed?r.style:"";
@@ -378,33 +396,36 @@ function App(){
        setLiveOpen(false);break
       }
       last=r
-     }else{last=null;soKey="";soCount=0;setLiveMsg("Arahkan kamera ke label (LOT dan Style) dan tahan 2 detik")}
-     await sleep(250)
+     }else{last=null;soKey="";soCount=0;setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning")}
+     await sleep(40)
     }
    }catch(err){
     if(!stop){setError(err&&err.name==="NotAllowedError"?"Izin kamera ditolak. Aktifkan izin kamera untuk aplikasi ini.":"Kamera/scan gagal: "+(err&&err.message||err));setLiveOpen(false)}
    }
   })();
-  return()=>{stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());if(worker)worker.terminate().catch(()=>{})}
+  return()=>{stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());releaseOcr()}
  },[liveOpen]);
  async function onScanFile(e){
   const file=e.target.files&&e.target.files[0];e.target.value="";if(!file)return;
   setError("");setScanBusy(true);setScanPct(0);
   try{
    if(!navigator.onLine)throw new Error("Scan label butuh internet. Isi manual atau coba lagi saat online.");
+   const wp=getOcr();wp.catch(()=>{});
    const canvas=await prepLabel(file);
-   const {createWorker}=await import("tesseract.js");
-   const worker=await createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")setScanPct(p=>Math.max(p,Math.round(m.progress*50)))}});
+   const worker=await wp;
+   ocrProg=m=>{if(m.status==="recognizing text")setScanPct(p=>Math.max(p,Math.round(m.progress*50)))};
    const all=[];
    try{
-    await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
+    await worker.setParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:""});all.push(parseLabel((await worker.recognize(canvas)).data.text));
     setScanPct(55);
-    await worker.setParameters({tessedit_pageseg_mode:"11"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
-    if(!all.some(a=>a.styleOk)){
-     setScanPct(80);
-     await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(binarize(canvas))).data.text));
+    if(!(all[0].soStrict&&all[0].styleOk)){
+     await worker.setParameters({tessedit_pageseg_mode:"11"});all.push(parseLabel((await worker.recognize(canvas)).data.text));
+     if(!all.some(a=>a.styleOk)){
+      setScanPct(80);
+      await worker.setParameters({tessedit_pageseg_mode:"6"});all.push(parseLabel((await worker.recognize(binarize(canvas))).data.text));
+     }
     }
-   }finally{await worker.terminate()}
+   }finally{ocrProg=null;releaseOcr()}
    const so=all.map(a=>a.so).find(Boolean)||"",good=all.find(a=>a.styleOk),style=good?good.style:(all.map(a=>a.style).find(Boolean)||"");
    await finishScan(so,style);
   }catch(err){setError("Scan gagal: "+err.message)}
@@ -476,7 +497,7 @@ function App(){
    <div className="foot"><span><RefreshCw size={14}/> Sinkronisasi otomatis aktif</span><span>{filtered.length} dari {sheetRows.length} data</span></div>
   </section>
    </>:<section className="panel picker"><h2>Pilih lembar</h2>{visibleSheets.length===0&&<div className="empty"><b>Belum ada lembar aktif</b><span>Hubungi Admin.</span></div>}<div className="pick-grid">{visibleSheets.map(n=>{return <button type="button" key={n} className={"pick-card"+(sheetOff(n)?" off":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("");setPicked(true)}}><b>{label(n)}{sheetOff(n)?" • off":""}</b><span className="go">›</span></button>})}</div></section>}
-  {liveOpen&&<div className="live-ov"><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>Scan langsung</b><span>{liveMsg}</span><button type="button" onClick={()=>setLiveOpen(false)}>Tutup</button></div></div>}
+  {liveOpen&&<div className="live-ov" ref={liveBox}><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>Scan langsung</b><span>{liveMsg}</span><button type="button" onClick={()=>setLiveOpen(false)}>Tutup</button></div></div>}
   {msgModalJsx}
   <footer>FINISH GOOD <span>•</span> {isAdmin?"Admin: kontrol aplikasi dan seluruh data":"Akses publik sesuai izin Admin"}{!isAdmin&&<> <span>•</span> <button type="button" className="foot-link" onClick={openMsg}>Pesan ke Admin</button></>}</footer>
   {scanInfo&&<div className="toast"><span>Tersimpan: SO {scanInfo.so} • {scanInfo.style||"tanpa style"} • QTY 0</span><button onClick={()=>{const r=scanInfo;setScanInfo(null);openEdit({id:r.id,so:r.so,qty:0,lot:"",style:r.style,ket:""})}}>Edit QTY</button></div>}
