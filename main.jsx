@@ -390,7 +390,7 @@ const sameSo=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCas
  const finishRef=useRef(null),failRef=useRef("");
  async function finishScan(so,style){
   failRef.current="";
-  if(!so){setForm(f=>({...f,style:style||f.style}));setError(style?"STYLE terbaca ("+style+"), tapi baris LOT tidak ikut terfoto. Geser HP sampai baris LOT (di atas Fty PO) dan Style sama-sama terlihat jelas di layar, lalu ulangi.":"Nomor SO di label tidak terbaca. Foto ulang lebih dekat dan terang, atau isi manual.");return false}
+  if(!so){setForm(f=>({...f,style:style||f.style}));setError(style?"STYLE terbaca ("+style+"), tapi baris LOT tidak ikut terfoto. Geser HP sampai baris LOT (di atas Fty PO) dan Style sama-sama masuk kotak kuning, lalu ulangi.":"Nomor SO di label tidak terbaca. Foto ulang lebih dekat dan terang, atau isi manual.");return false}
   const so2=so.trim();
   const duplicate=findDup(so2);
   if(duplicate){failRef.current=dupText(so2,duplicate);setForm({so:so2,qty:"0",lot:"",style:style||"",ket:""});setError(dupText(so2,duplicate)+" Data tidak disimpan ganda.");return false}
@@ -420,12 +420,12 @@ const sameSo=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCas
     const worker=await wp;
     if(stop)return;
     await worker.setParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-:. "});
-    if(shotRef.current){setLiveMsg("Arahkan kamera ke label sampai baris LOT dan Style terlihat jelas, lalu tekan Ambil foto");setShotReady(true);return}
-    setLiveMsg("Arahkan kamera ke label sampai baris LOT dan Style terlihat jelas");
+    if(shotRef.current){setLiveMsg("Posisikan baris LOT dan Style di kotak kuning, lalu tekan Ambil foto");setShotReady(true);return}
+    setLiveMsg("Masukkan baris LOT dan Style ke dalam kotak kuning");
     let last=null,soCount=0,soKey="",frameN=0,t0=Date.now(),savedN=0,ignoreSo="";
     while(!stop){
      if(v.readyState<2||!v.videoWidth){await sleep(200);continue}
-     const canvas=prepFull(v,1400);
+     const canvas=liveBox.current?prepCrop(v,liveBox.current):prepCanvas(v,v.videoWidth,v.videoHeight);
      await worker.setParameters({tessedit_pageseg_mode:(frameN++%2)?"11":"6"});
      const r=parseLabel((await worker.recognize(canvas)).data.text);
      if(stop)break;
@@ -444,7 +444,7 @@ const sameSo=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCas
        beep(false);ignoreSo=r.so;last=null;soKey="";soCount=0;t0=Date.now();setLiveMsg((failRef.current||"Tidak disimpan: "+r.so+" (STYLE tidak terbaca).")+" Lanjut label lain");await sleep(1400);continue
       }
       last=r
-     }else{last=null;soKey="";soCount=0;ignoreSo="";setLiveMsg(r.styleOk?"Style "+r.style+" terbaca, tapi baris LOT belum terlihat. Geser HP agar baris LOT ikut terlihat":"Arahkan kamera ke label sampai baris LOT dan Style terlihat jelas")}
+     }else{last=null;soKey="";soCount=0;ignoreSo="";setLiveMsg(r.styleOk?"Style "+r.style+" terbaca, tapi baris LOT belum terlihat. Geser HP agar LOT ikut masuk kotak":"Masukkan baris LOT dan Style ke dalam kotak kuning")}
      await sleep(40)
     }
    }catch(err){
@@ -454,9 +454,9 @@ const sameSo=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCas
   return()=>{stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());releaseOcr()}
  },[liveOpen]);
 async function takeShot(){
-  const v=liveVideo.current;if(!v||!v.videoWidth||shotBusy)return;
+  const v=liveVideo.current;if(!v||!v.videoWidth||!liveBox.current||shotBusy)return;
   setShotBusy(true);setLiveMsg("Membaca label...");setScanBusy(true);setScanPct(0);
-  let canvas;try{canvas=prepFull(v,2000)}catch(err){setShotBusy(false);setScanBusy(false);setError("Scan gagal: "+err.message);setLiveOpen(false);return}
+  let canvas;try{canvas=prepCrop(v,liveBox.current,1800)}catch(err){setShotBusy(false);setScanBusy(false);setError("Scan gagal: "+err.message);setLiveOpen(false);return}
   setLiveOpen(false);
   try{
    const wk=getOcr(),all=[];wk.catch(()=>{});const worker=await wk;
@@ -567,7 +567,7 @@ async function takeShot(){
    <div className="foot"><span><RefreshCw size={14}/> Sinkronisasi otomatis aktif</span><span>{filtered.length} dari {sheetRows.length} data</span></div>
   </section>
    </>:<section className="panel picker"><h2>Pilih lembar</h2>{visibleSheets.length===0&&<div className="empty"><b>Belum ada lembar aktif</b><span>Hubungi Admin.</span></div>}<div className="pick-grid">{visibleSheets.map(n=>{return <button type="button" key={n} className={"pick-card"+(sheetOff(n)?" off":"")} onClick={()=>{setSheet(n);setLotFilter("Semua LOT");setSearch("");setPicked(true)}}><b>{label(n)}{sheetOff(n)?" • off":""}</b><span className="go">›</span></button>})}</div></section>}
-  {liveOpen&&<div className="live-ov" ref={liveBox}><video ref={liveVideo} playsInline muted autoPlay/><div className="live-bar"><b>{shotUi?"Scan label":"Scan langsung"}{!shotUi&&liveSaved>0?" \u2022 "+liveSaved+" tersimpan":""}</b><span>{liveMsg}</span><div className="live-btns">{shotUi&&<button type="button" disabled={!shotReady||shotBusy} onClick={takeShot}>{shotBusy?"Membaca...":"Ambil foto"}</button>}{torchOk&&<button type="button" onClick={()=>{const on=!torchOn;setTorchOn(on);try{liveTrack.current.applyConstraints({advanced:[{torch:on}]}).catch(()=>{})}catch(e){}}}>{torchOn?"Senter mati":"Senter"}</button>}<button type="button" onClick={()=>setLiveOpen(false)}>{liveSaved>0?"Selesai":"Tutup"}</button></div></div></div>}
+  {liveOpen&&<div className="live-ov" ref={liveBox}><video ref={liveVideo} playsInline muted autoPlay/><div className="live-frame"/><div className="live-bar"><b>{shotUi?"Scan label":"Scan langsung"}{!shotUi&&liveSaved>0?" \u2022 "+liveSaved+" tersimpan":""}</b><span>{liveMsg}</span><div className="live-btns">{shotUi&&<button type="button" disabled={!shotReady||shotBusy} onClick={takeShot}>{shotBusy?"Membaca...":"Ambil foto"}</button>}{torchOk&&<button type="button" onClick={()=>{const on=!torchOn;setTorchOn(on);try{liveTrack.current.applyConstraints({advanced:[{torch:on}]}).catch(()=>{})}catch(e){}}}>{torchOn?"Senter mati":"Senter"}</button>}<button type="button" onClick={()=>setLiveOpen(false)}>{liveSaved>0?"Selesai":"Tutup"}</button></div></div></div>}
   {msgModalJsx}
   <footer>FINISH GOOD <span>•</span> {isAdmin?"Admin: kontrol aplikasi dan seluruh data":"Akses publik sesuai izin Admin"}{!isAdmin&&<> <span>•</span> <button type="button" className="foot-link" onClick={openMsg}>Pesan ke Admin</button></>}</footer>
   {scanInfo&&<div className="toast"><span>Tersimpan: SO {scanInfo.so} • {scanInfo.style||"tanpa style"} • QTY 0</span><button onClick={()=>{const r=scanInfo;setScanInfo(null);openEdit({id:r.id,so:r.so,qty:0,lot:"",style:r.style,ket:""})}}>Edit QTY</button></div>}
